@@ -276,7 +276,7 @@ export function FactoryQuestion({
           ))
         )}
         <span role="status" className="px-1 text-muted-foreground empty:hidden">
-          {sending === null ? null : gt`Sending...`}
+          {sending === null ? null : gt`Sending…`}
         </span>
         <span className="ms-auto flex flex-wrap items-center gap-1">
           <Button

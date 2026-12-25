@@ -316,7 +316,7 @@ function stageLabel(stage: FactoryRunStage, round: number | null, resolve: M): s
     case "starting":
       return resolve(msg({ context: "state of a Factory run" })`Starting`);
     case "off":
-      return resolve(msg("Workflows is off"));
+      return resolve(msg("Workflows are off"));
     case "planning":
       return resolve(msg({ context: "state of a Factory run" })`Planning`);
     case "approval":
