@@ -150,19 +150,25 @@ export const plannerInstructions = (extra: string) =>
     extraInstructions(extra),
   );
 
+/** The user reads the planner's thread, so its later turns show one line and hide their brief. */
+const plannerTurn = (brief: string, ...instructions: ReadonlyArray<string>) => ({
+  brief,
+  instructions: paragraphs(...instructions),
+});
+
 /** For a first turn that died: the same job once more, on the same thread. */
 export const plannerRetryBrief = (input: { readonly task: string; readonly extra: string }) =>
-  paragraphs(
-    "Your turn ended before the plan was done. Start again. Files the user attached are in the first message of this thread.",
+  plannerTurn(
+    "Your turn ended before the plan was done. Start again.",
+    "Files the user attached are in the first message of this thread.",
     plannerInstructions(input.extra),
     taskSection(input.task),
   );
 
 export const planChangesBrief = (input: { readonly changes: string; readonly extra: string }) =>
-  paragraphs(
-    "The user read your plan and asks for changes:",
-    quoted("change_request", input.changes),
-    "Write a full new plan that replaces the one you last gave for approval. Do not send only the differences: the implementer gets this plan alone. You are still the planner, and the same rules apply.",
+  plannerTurn(
+    `Change the plan:\n\n${input.changes}`,
+    "The text above is from the user, who read your plan and asks for these changes. Write a full new plan that replaces the one you last gave for approval. Do not send only the differences: the implementer gets this plan alone. You are still the planner, and the same rules apply.",
     PLANNER_RULES,
     extraInstructions(input.extra),
   );
@@ -296,7 +302,8 @@ export const statusBrief = (input: {
   readonly base: string;
   readonly extra: string;
 }) =>
-  paragraphs(
+  plannerTurn(
+    "Write a short status of the work, for the decision on how to go on.",
     `The work on your approved plan needs a decision from the user. ${ESCALATION_CAUSE[input.reason]} Write a short status that helps the user decide.`,
     `Rules:
 - Do not change, create or delete files, do not commit and do not push. Do not start to fix anything.
@@ -323,7 +330,8 @@ export const summaryBrief = (input: {
   /** Everything open in work the user accepted. Null when the work passed. */
   readonly open: string | null;
 }) =>
-  paragraphs(
+  plannerTurn(
+    "Write the closing summary.",
     input.open === null
       ? "The implementer built your approved plan and the reviewer passed it. Write the closing summary for the user."
       : "The work on your approved plan did not pass, and the user accepts it as it is. Write the closing summary for the user.",

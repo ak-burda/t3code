@@ -205,7 +205,7 @@ export const makeFactoryWorkflow = (access: {
     let planned = yield* agent(factoryStepName("plan"), {
       thread,
       startedTurn: payload.plannerRunId,
-      brief: plannerRetryBrief({ task: payload.task, extra }),
+      ...plannerRetryBrief({ task: payload.task, extra }),
     });
     for (let planNumber = 1; ; planNumber++) {
       const plan = cut(planned.value, PLAN_MAX_CHARS);
@@ -216,7 +216,7 @@ export const makeFactoryWorkflow = (access: {
       }
       planned = yield* agent(factoryStepName("plan", planNumber + 1), {
         thread,
-        brief: planChangesBrief({ changes: cut(answer.said, CHANGES_MAX_CHARS), extra }),
+        ...planChangesBrief({ changes: cut(answer.said, CHANGES_MAX_CHARS), extra }),
       });
     }
   });
@@ -403,7 +403,7 @@ export const makeFactoryWorkflow = (access: {
     const { payload, baseline } = job;
     const { value: status } = yield* agent(factoryStepName("status", round), {
       thread: { threadId: payload.homeThreadId },
-      brief: statusBrief({
+      ...statusBrief({
         reason,
         rounds,
         base: baseline.head,
@@ -448,7 +448,7 @@ export const makeFactoryWorkflow = (access: {
   ) {
     const { value } = yield* agent(name, {
       thread: { threadId: job.payload.homeThreadId },
-      brief: summaryBrief({
+      ...summaryBrief({
         ...work,
         extra: job.payload.roles.planner.instructions,
         base: job.baseline.head,

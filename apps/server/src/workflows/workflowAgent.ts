@@ -43,6 +43,8 @@ const CORRECTIONS = 2;
 
 export interface AgentOptions<A, I> extends AgentLaunch {
   readonly brief: string;
+  /** Sent after `brief`, but not shown in the thread. For a thread that a person reads. */
+  readonly instructions?: string;
   /** The new thread's title. `<workflow>: <step>` by default. */
   readonly title?: string;
   readonly returns?: Schema.Codec<A, I>;
@@ -77,6 +79,7 @@ type Attempt<A> =
 
 const AGENT_OPTIONS = [
   "brief",
+  "instructions",
   "returns",
   "model",
   "project",
@@ -260,7 +263,12 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
   // What the agent's thread touches, its issue and the pull requests it links, is this step's.
   const touches = stepReferences(run.store, run.runId, name);
   const keyOf = (key: string) => `${run.runId}/${name}/${key}`;
-  const start = (key: string, prompt: string, thread: AgentThread | undefined) =>
+  const start = (
+    key: string,
+    prompt: string,
+    thread: AgentThread | undefined,
+    instructions?: string,
+  ) =>
     agents
       .start({
         key: keyOf(key),
@@ -269,6 +277,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
         // Only the step's own `thread` is refused them; a correction on the thread it made is not.
         launch: thread === undefined || thread === options.thread ? launch : undefined,
         prompt,
+        instructions,
         outputSchema,
         model: options.model,
         project: options.project,
@@ -401,7 +410,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
           )
         : Effect.andThen(
             run.store.stepStarted(run.runId, name, "agent", agentMessageId(keyOf(`${round}`))),
-            start(`${round}`, options.brief, options.thread),
+            start(`${round}`, options.brief, options.thread, options.instructions),
           ),
     );
     // Counted from the step's first turn, so corrections do not buy more time.

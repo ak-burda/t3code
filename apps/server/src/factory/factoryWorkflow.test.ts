@@ -324,8 +324,8 @@ it.effect("a run goes from the plan to the summary, and each role gets what it w
         assert.include(reviewer.prompt, `git diff ${BASE} ${DONE}`);
         assert.include(reviewer.prompt, `- ${DONE} after ${BASE}`);
         assert.equal(planner.thread, HOME);
-        assert.include(planner.prompt, "Extra for the planner.");
-        assert.include(planner.prompt, "- [minor] A long name\n  `x` says little");
+        assert.include(planner.instructions, "Extra for the planner.");
+        assert.include(planner.instructions, "- [minor] A long name\n  `x` says little");
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
@@ -350,8 +350,8 @@ it.effect("requested changes go to the planner's thread, and the new plan is wha
         );
         const changes = yield* sentTo(runId, "plan/2");
         assert.equal(changes.thread, HOME);
-        assert.include(changes.prompt, "<change_request>\nKeep the old theme.\n</change_request>");
-        assert.include(changes.prompt, "Do not change, create or delete files");
+        assert.equal(changes.prompt, "Change the plan:\n\nKeep the old theme.");
+        assert.include(changes.instructions, "Do not change, create or delete files");
         yield* end(`${runId}/plan/2/0`, { reply: "Second plan." });
 
         assert.deepStrictEqual((yield* asked(runId, "approve/2")).data, {
@@ -533,9 +533,9 @@ it.effect("three failed rounds ask the user, who can allow three more or accept 
           'Uncommitted changes: "a.ts" (modified).',
           `No reviewer saw commit ${DONE}. The last review was of ${LATER}.`,
         ];
-        const { prompt } = yield* sentTo(runId, "summary/6");
+        const { instructions } = yield* sentTo(runId, "summary/6");
         for (const open of [...problems, "[blocking] Dark text on dark ground"]) {
-          assert.include(prompt, open);
+          assert.include(instructions, open);
         }
         yield* end(`${runId}/summary/6/0`, { reply: "As far as it got." });
         const run = yield* over(runId);
