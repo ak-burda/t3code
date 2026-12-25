@@ -55,6 +55,7 @@
     "./acp-sessions": "./src/acpSessions.ts",
     "./environment-form": "./src/environmentForm.ts",
     "./environment-matrix": "./src/environmentMatrix.ts",
+    "./factory": "./src/factory.ts",
     "./workflows": "./src/workflows.ts",
     "./locales": "./src/locales.ts",
     "./model-search": "./src/modelSearch.ts",

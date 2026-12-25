@@ -45,6 +45,7 @@ import { vcsEnvironment } from "../../state/vcs";
 import { readInitialBranchRefs } from "../../state/queries";
 import { resolveDefaultWorktreeBaseBranch } from "../BranchToolbar.logic";
 import { seedDraftModelSelection } from "../../lib/seedDraftModelSelection";
+import { carryFactoryDraft } from "../factory/factoryDraft";
 import { draftFanoutSelectionsAtom } from "./chatViewSend";
 
 interface DraftEnvironmentRoutingInput {
@@ -68,18 +69,19 @@ interface DraftEnvironmentRoutingInput {
   readonly sendInFlightRef: { readonly current: boolean };
 }
 
-// Multiple-model selections are kept per route, so a draft moving machine takes them along.
+// Multiple-model selections and Factory are kept per route, so a draft moving machine takes them along.
 export function carryFanoutSelections(
   draft: Pick<DraftSessionState, "environmentId" | "threadId">,
   environmentId: EnvironmentId,
 ) {
   if (draft.environmentId === environmentId) return;
-  const selectionsOn = (id: EnvironmentId) =>
-    draftFanoutSelectionsAtom(scopedThreadKey(scopeThreadRef(id, draft.threadId)));
+  const routeKeyOn = (id: EnvironmentId) => scopedThreadKey(scopeThreadRef(id, draft.threadId));
+  const selectionsOn = (id: EnvironmentId) => draftFanoutSelectionsAtom(routeKeyOn(id));
   appAtomRegistry.set(
     selectionsOn(environmentId),
     appAtomRegistry.get(selectionsOn(draft.environmentId)),
   );
+  carryFactoryDraft(routeKeyOn(draft.environmentId), routeKeyOn(environmentId));
 }
 
 // A send waits on this; a read stuck on a reconnecting machine falls back to no project file.

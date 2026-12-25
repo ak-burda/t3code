@@ -125,6 +125,9 @@ import {
   multipleModelSendBlock,
   referencedThreadContexts,
 } from "./composerSend.logic";
+import { factoryDraftAtom } from "../factory/factoryDraft";
+import type { FactoryComposer } from "../factory/useFactoryComposer";
+import { useFactorySend } from "../factory/useFactorySend";
 import { useMultipleModelSend } from "./useMultipleModelSend";
 import type { SideChatMessage } from "./useSideChat";
 import {
@@ -253,6 +256,7 @@ interface ComposerSendInput {
   readonly isGitRepo: boolean;
   /** Undefined until the project folder's Git status has loaded. */
   readonly knownIsGitRepo: boolean | undefined;
+  readonly factory: FactoryComposer;
   readonly phase: SessionPhase;
   readonly runtimeMode: RuntimeMode;
   readonly sendEnvMode: DraftThreadEnvMode;
@@ -359,6 +363,7 @@ export function useComposerSend(input: ComposerSendInput) {
     isLocalDraftThread,
     isGitRepo,
     knownIsGitRepo,
+    factory,
     phase,
     runtimeMode,
     sendEnvMode,
@@ -448,6 +453,18 @@ export function useComposerSend(input: ComposerSendInput) {
     runtimeMode,
     startFromOrigin,
     worktreeRepositories,
+    resetLocalDispatch,
+    setThreadError,
+  });
+  const factorySend = useFactorySend({
+    environmentId,
+    routeThreadKey,
+    currentRouteThreadKeyRef,
+    composerRef,
+    promptRef,
+    runtimeMode,
+    startFromOrigin,
+    factory,
     resetLocalDispatch,
     setThreadError,
   });
@@ -1093,6 +1110,18 @@ export function useComposerSend(input: ComposerSendInput) {
       environmentContexts: composerEnvironmentContextsSnapshot,
       messageText: messageTextForSend,
     } = sendSnapshot;
+    if (factory.on) {
+      const reason = factorySend.blockReason({
+        branch: activeThreadBranch,
+        text: messageTextForSend,
+      });
+      if (reason !== null) {
+        setThreadError(threadIdForSend, reason);
+        return;
+      }
+      // A run opens its home thread whichever way it was sent.
+      submissionIntent = "foreground";
+    }
     let projectIsGitRepo = knownIsGitRepo;
     if (
       knownIsGitRepo === undefined &&
@@ -1166,7 +1195,7 @@ export function useComposerSend(input: ComposerSendInput) {
     // A project may set its worktrees up with its own commands, which run only once a person
     // has approved their text. Asking takes as long as the user does, so the draft is compared
     // across it like any other wait before a send.
-    if (prepareWorktree || multipleModelSelections !== null) {
+    if (prepareWorktree || multipleModelSelections !== null || factory.on) {
       const draftBeforeApproval = useComposerDraftStore
         .getState()
         .getComposerDraft(composerDraftTarget);
@@ -1294,6 +1323,7 @@ export function useComposerSend(input: ComposerSendInput) {
     if (
       isCurrentRouteThread() &&
       multipleModelSelections === null &&
+      !factory.on &&
       shouldDockDraftHeroForSubmission({ isDraftHeroState, activeThreadKey, submissionIntent }) &&
       activeThreadKey
     ) {
@@ -1514,14 +1544,14 @@ export function useComposerSend(input: ComposerSendInput) {
     } else if (isCurrentRouteThread()) {
       beginLocalDispatch({
         providerInstanceId: ctxSelectedModelSelection.instanceId,
-        preparingWorktree: multipleModelSelections !== null || prepareWorktree,
+        preparingWorktree: multipleModelSelections !== null || factory.on || prepareWorktree,
         submissionIntent:
           submissionIntent === "background" && !isLocalDraftThread
             ? "foreground"
             : submissionIntent,
       });
       beginWorktreeSetup(
-        multipleModelSelections === null && prepareWorktree
+        multipleModelSelections === null && !factory.on && prepareWorktree
           ? { environmentId, threadId: threadIdForSend }
           : null,
       );
@@ -1548,6 +1578,21 @@ export function useComposerSend(input: ComposerSendInput) {
         buildOutgoingMessageContext,
         isCurrentSend: () => composerSendGenerationRef.current === sendGeneration,
         draftChangedDuringPreparation,
+      });
+      return;
+    }
+    if (factory.on && draftId !== null) {
+      await factorySend.send({
+        draftId,
+        threadId: threadIdForSend,
+        projectId: activeProject.id,
+        branch: activeThreadBranch!,
+        sendSnapshot,
+        attachmentsPromise: turnAttachmentsPromise,
+        usesAttachmentUploads: turnUsesAttachmentUploads,
+        readFileBlockReason: () => readLiveAttachmentCapabilities().fileBlockReason,
+        buildOutgoingMessageContext,
+        draftChanged: draftChangedDuringPreparation,
       });
       return;
     }
@@ -2037,6 +2082,7 @@ export function useComposerSend(input: ComposerSendInput) {
     const finishWatching = watchComposerSendEdits(composerDraftTarget);
     const fanoutSelectionsAtom = draftFanoutSelectionsAtom(routeThreadKey);
     const fanoutSelections = appAtomRegistry.get(fanoutSelectionsAtom);
+    const factoryDraft = appAtomRegistry.get(factoryDraftAtom(routeThreadKey));
     sendInFlightRef.current = true;
     const result = await pending
       .catch((error: unknown) => {
@@ -2049,7 +2095,8 @@ export function useComposerSend(input: ComposerSendInput) {
     const watchedStatus = finishWatching();
     const draftStatus =
       watchedStatus === "ready" &&
-      !Equal.equals(fanoutSelections, appAtomRegistry.get(fanoutSelectionsAtom))
+      (!Equal.equals(fanoutSelections, appAtomRegistry.get(fanoutSelectionsAtom)) ||
+        factoryDraft !== appAtomRegistry.get(factoryDraftAtom(routeThreadKey)))
         ? "edited"
         : watchedStatus;
     const sameRoute = currentRouteThreadKeyRef.current === routeThreadKey;

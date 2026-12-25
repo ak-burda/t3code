@@ -497,6 +497,7 @@ import {
   useSystemComposerBanners,
 } from "./chat/useSystemComposerBanners";
 import { useDraftHeroLayoutTransition } from "./chat/useDraftHeroLayoutTransition";
+import { useFactoryComposer } from "./factory/useFactoryComposer";
 import { useLocalDispatchState } from "./chat/useLocalDispatchState";
 import { draftFanoutSelectionsAtom, draftSendState } from "./chat/chatViewSend";
 import {
@@ -2766,6 +2767,20 @@ export default function ChatView(props: ChatViewProps) {
       ? (draftThread?.worktreeRepositories ?? rememberedWorktreeRepositories)
       : undefined,
   }).strategyRepositories;
+  const factory = useFactoryComposer({
+    environmentId,
+    routeThreadKey,
+    composerDraftTarget,
+    isNewThread: isLocalDraftThread && draftId !== null && !embedded,
+    project: activeProject,
+    isGitProject: isGitRepo && !activeProjectIsScratch,
+    worktreeChoices: worktreeRepositoryChoices.choices,
+    settings,
+    providers: providerStatuses,
+    entries: providerInstanceEntries,
+    projectModelSelection: activeProjectDefaultModelSelection,
+  });
+  const runModelSelections = factory.selections ?? multipleModelSelections;
   const localCheckoutBranchMismatch = isServerThread
     ? resolveLocalCheckoutBranchMismatch({
         effectiveEnvMode: envMode,
@@ -3206,7 +3221,7 @@ export default function ChatView(props: ChatViewProps) {
       );
     const fallback =
       !isServerThread &&
-      multipleModelSelections === null &&
+      runModelSelections === null &&
       !composerModelSelectionExplicit &&
       draftFallback?.fallback &&
       (!composerSelectedModelSelection ||
@@ -3616,7 +3631,7 @@ export default function ChatView(props: ChatViewProps) {
     providerStatuses,
     lockedProvider,
     supportsProviderSwitchingViaHandoff,
-    multipleModelSelections,
+    multipleModelSelections: runModelSelections,
     runtimeMode,
     isLocalDraftThread,
     canOverrideServerThreadEnvMode,
@@ -3662,6 +3677,7 @@ export default function ChatView(props: ChatViewProps) {
     isLocalDraftThread,
     isGitRepo,
     knownIsGitRepo,
+    factory,
     phase,
     runtimeMode,
     sendEnvMode,
@@ -4518,6 +4534,7 @@ export default function ChatView(props: ChatViewProps) {
                                 canOperateThread={canOperateThread}
                                 reportedModelSelection={reportedModelSelection}
                                 multipleModelSelections={multipleModelSelections}
+                                factory={factory}
                                 supportsMultipleModels={
                                   serverConfig?.environment.capabilities
                                     .requiredWorktreeBootstrap === true
@@ -4573,7 +4590,8 @@ export default function ChatView(props: ChatViewProps) {
                                               ? gt`Messages loading`
                                               : worktreeSetupBlocksSend
                                                 ? gt`Preparing worktree`
-                                                : projectCloneSendBlockReason))
+                                                : (projectCloneSendBlockReason ??
+                                                  factory.sendBlockReason)))
                                 }
                                 isPreparingWorktree={isPreparingWorktree && !sendQueuesBehindSetup}
                                 scrollToEndShown={showScrollToBottom && !isThreadFindActive}
@@ -4697,7 +4715,7 @@ export default function ChatView(props: ChatViewProps) {
                             {showComposerContextStrip && (
                               <div className="pointer-events-auto">
                                 <BranchToolbar
-                                  forceNewWorktree={multipleModelSelections !== null}
+                                  forceNewWorktree={runModelSelections !== null}
                                   ref={branchToolbarRef}
                                   environmentId={activeThread.environmentId}
                                   threadId={activeThread.id}
@@ -4746,12 +4764,12 @@ export default function ChatView(props: ChatViewProps) {
                                             runtimeMode={runtimeMode}
                                             supportedRuntimeModes={draftSupportedRuntimeModes(
                                               activeProviderStatus?.supportedRuntimeModes,
-                                              multipleModelSelections,
+                                              runModelSelections,
                                               providerStatuses,
                                             )}
                                             instanceId={draftRuntimeModeLimitsInstance(
                                               activeProviderStatus?.instanceId,
-                                              multipleModelSelections,
+                                              runModelSelections,
                                             )}
                                             cwd={gitCwd}
                                             onRuntimeModeChange={handleRuntimeModeChangeStable}
@@ -4804,7 +4822,7 @@ export default function ChatView(props: ChatViewProps) {
                 <ThreadDetailsPanelHost
                   anchor={threadPanelPopoverAnchorRef}
                   handle={threadPanelPopoverHandle}
-                  forceNewWorktree={multipleModelSelections !== null}
+                  forceNewWorktree={runModelSelections !== null}
                   environmentId={detailsEnvironmentId}
                   threadId={detailsThreadId}
                   projectId={detailsProjectId}
