@@ -36,6 +36,7 @@ import type { MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { Badge } from "../ui/badge";
 import { ComposerControl, ComposerControlIcon, type ComposerControlSize } from "./ComposerControl";
+import { composerFloatingLayerProps } from "./composerEventScope";
 import { useComposerMenuState } from "./useComposerMenuState";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -581,7 +582,7 @@ export const TraitsPicker = memo(function TraitsPicker({
           </>
         )}
       </SharedTooltipTrigger>
-      <MenuPopup align="start">
+      <MenuPopup align="start" {...composerFloatingLayerProps}>
         <TraitsMenuContent {...props} />
       </MenuPopup>
     </Menu>

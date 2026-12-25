@@ -163,11 +163,17 @@ const make = Effect.gen(function* () {
     start: Effect.fn("WorkflowAgentThreads.start")(function* (input) {
       const id = agentMessageId(input.key);
       const environment = elsewhere(input.environment);
-      if (environment !== undefined) return yield* linked.start(input, environment, id, here);
+      if (environment !== undefined) {
+        // The other server takes no hidden text.
+        const prompt = [input.prompt, input.instructions].filter(Boolean).join("\n\n");
+        return yield* linked.start({ ...input, prompt }, environment, id, here);
+      }
       const commandId = CommandId.make(id);
       const messageId = MessageId.make(id);
       const outputSchema =
         input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema };
+      const instructions =
+        input.instructions === undefined ? {} : { instructions: input.instructions };
 
       if (input.thread !== undefined) {
         if (input.launch !== undefined) return yield* launchOnContinue;
@@ -190,6 +196,7 @@ const make = Effect.gen(function* () {
             attachments: [],
             mode: "queue",
             ...outputSchema,
+            ...instructions,
             createdBy: "system",
             creationSource: "server",
           })
@@ -236,7 +243,13 @@ const make = Effect.gen(function* () {
           runtimeMode: input.launch?.runtimeMode ?? defaults.defaultRuntimeMode,
           interactionMode: input.launch?.interactionMode ?? "default",
           workspaceStrategy: input.launch?.workspace ?? { type: "root" },
-          initialMessage: { messageId, text: input.prompt, attachments: [], ...outputSchema },
+          initialMessage: {
+            messageId,
+            text: input.prompt,
+            attachments: [],
+            ...outputSchema,
+            ...instructions,
+          },
           createdBy: "system",
           creationSource: "server",
           workflowRun: { environmentId: here, ...input.origin },

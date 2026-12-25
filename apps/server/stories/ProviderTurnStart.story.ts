@@ -6,6 +6,10 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import {
+  projectDomainEventForWire,
+  projectThreadProjectionForWire,
+} from "../src/orchestration-v2/WireProjection.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
 describe("Spec: Provider turn startup", () => {
@@ -39,6 +43,44 @@ describe("Spec: Provider turn startup", () => {
       );
     },
   );
+
+  it.effect("gives the provider a run's instructions, which its message never shows", () => {
+    const thread = Thread.ref("run-instructions");
+    const instructions = "ROLE_BRIEF: plan the work.";
+    return Story.make({
+      name: "run-instructions",
+      providers: { codex: { supportsResumeTurn: true } },
+      continueThreadsAfterServerUpdate: true,
+    })(
+      Story.when(Thread.create(thread)),
+      Story.when(Thread.send(thread, "Original request", { instructions })),
+      Story.turnStarts(thread, `Original request\n\n${instructions}`),
+      Story.emit(Provider.turnInterrupted(thread, { promptDropped: true })),
+
+      Story.when(Thread.continue(thread)),
+      Story.turnStarts(thread, /Original request\n\nROLE_BRIEF: plan the work\.$/),
+      Story.reconcile("startup"),
+      Story.turnStarts(thread, /ROLE_BRIEF: plan the work\.$/),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.projection(thread, (projection) => {
+        const { messages, runs, turnItems } = projection;
+        assert.notInclude(JSON.stringify(projectThreadProjectionForWire(projection)), "ROLE_BRIEF");
+        assert.deepEqual(
+          runs.map((run) => run.instructions),
+          [instructions, instructions, instructions],
+        );
+        assert.equal(messages[0]?.text, "Original request");
+        assert.notInclude(JSON.stringify([messages, turnItems]), "ROLE_BRIEF");
+      }),
+      Story.events(thread, (events) => {
+        assert.include(JSON.stringify(events), "ROLE_BRIEF");
+        assert.notInclude(JSON.stringify(events.map(projectDomainEventForWire)), "ROLE_BRIEF");
+      }),
+
+      Story.when(Thread.send(thread, "Next request")),
+      Story.turnStarts(thread, "Next request"),
+    );
+  });
 
   it.effect("resends a message that failed on a missing workspace once the thread moves", () =>
     Effect.gen(function* () {

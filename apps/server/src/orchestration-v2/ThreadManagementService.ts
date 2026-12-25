@@ -154,7 +154,10 @@ export function withCreationProvenance(
       } = command;
       return { ...rest, ...provenance };
     }
-    case "message.dispatch":
+    case "message.dispatch": {
+      const { instructions: _instructions, ...rest } = command;
+      return { ...rest, ...provenance };
+    }
     case "runtime-request.respond":
     case "thread.fork":
     case "thread.merge_back":
@@ -223,6 +226,8 @@ export interface ThreadManagementSendInput {
   readonly freshContext?: boolean;
   /** Ask the run for a result as data matching this JSON Schema; it is queued, never steered. */
   readonly outputSchema?: Readonly<Record<string, Schema.Json>>;
+  /** Sent to the agent after the text, but not shown in the thread. */
+  readonly instructions?: string | undefined;
   readonly createdBy: OrchestrationV2Actor;
   readonly creationSource: OrchestrationV2CreationSource;
 }
@@ -1140,6 +1145,7 @@ const make = Effect.gen(function* () {
       ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
       ...(input.freshContext ? { freshContext: true } : {}),
       ...(input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema }),
+      ...(input.instructions === undefined ? {} : { instructions: input.instructions }),
       dispatchMode,
       ...(deliveryIntent === "auto" || deliveryIntent === "steer" ? { deliveryIntent } : {}),
       ...(mode === "queue" ? { explicitQueue: true as const } : {}),

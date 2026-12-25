@@ -311,7 +311,7 @@ const RunContextSelector = memo(function RunContextSelector({
       label={
         isPanel ? (
           forceNewWorktree ? (
-            gt`Each model starts in its own worktree.`
+            gt`This always starts in a new worktree.`
           ) : workspacePath ? (
             <bdi dir="ltr">{workspacePath}</bdi>
           ) : (

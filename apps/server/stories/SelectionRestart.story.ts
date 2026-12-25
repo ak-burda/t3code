@@ -300,8 +300,12 @@ describe("Regressions: Selection Restart & Workspace Handoff", () => {
 
         yield* story(
           Story.when(Thread.create(t1, { worktreePath: cwd })),
-          Story.when(Thread.send(t1, "move to a worktree")),
-          Story.call(Provider.startTurn, { threadId: t1, text: "move to a worktree", cwd }),
+          Story.when(Thread.send(t1, "move to a worktree", { instructions: "ROLE_BRIEF" })),
+          Story.call(Provider.startTurn, {
+            threadId: t1,
+            text: "move to a worktree\n\nROLE_BRIEF",
+            cwd,
+          }),
           Story.succeed(Provider.startTurn),
           Story.emit(Provider.turnRunning(t1)),
           Story.projection(t1, (p) => {
@@ -333,7 +337,7 @@ describe("Regressions: Selection Restart & Workspace Handoff", () => {
           Story.succeed(Provider.resumeThread),
           Story.call(Provider.startTurn, {
             threadId: t1,
-            text: /Handoff succeeded\..*If work remains, continue here\. Otherwise, confirm the move and stop\./,
+            text: /Handoff succeeded\..*If work remains, continue here\. Otherwise, confirm the move and stop\.\n\nROLE_BRIEF$/,
             cwd: handoffCwd,
           }),
           Story.succeed(Provider.startTurn),

@@ -1,5 +1,6 @@
 import type { McpServerName, McpServerProjectOverride } from "@t3tools/contracts/agentTools";
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FACTORY_MODEL_SELECTION_KEYS } from "@t3tools/contracts/factorySettings";
 import type { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
 import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -318,6 +319,7 @@ const NULLABLE_MODEL_SELECTION_KEYS = [
   "sourceControlWriterModelSelection",
   "reviewGuideModelSelection",
   "speechPostProcessingModelSelection",
+  ...FACTORY_MODEL_SELECTION_KEYS,
 ] as const satisfies ReadonlyArray<keyof ServerSettings>;
 
 const PROJECT_MODEL_SELECTION_KEYS = [

@@ -19,6 +19,7 @@ import type {
   OrchestrationV2ServerCommand,
   OrchestrationV2StoredEvent,
   OrchestrationV2ThreadProjection,
+  OrchestrationV2WorkflowOrigin,
 } from "@t3tools/contracts/orchestrationV2";
 import type {
   ProviderApprovalDecision,
@@ -118,6 +119,7 @@ interface SendOptions {
   readonly linkedSender?: OrchestrationV2LinkedSender;
   readonly deliveryIntent?: "auto" | "steer" | "restart";
   readonly freshContext?: boolean;
+  readonly instructions?: string;
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly notification?: OrchestrationV2Notification;
   readonly explicitQueue?: true;
@@ -146,6 +148,7 @@ const dispatchMessage = (
   ...(options.linkedSender === undefined ? {} : { linkedSender: options.linkedSender }),
   ...(options.deliveryIntent === undefined ? {} : { deliveryIntent: options.deliveryIntent }),
   ...(options.freshContext === undefined ? {} : { freshContext: options.freshContext }),
+  ...(options.instructions === undefined ? {} : { instructions: options.instructions }),
   ...(options.scheduledTaskId === undefined ? {} : { scheduledTaskId: options.scheduledTaskId }),
   ...(options.notification === undefined ? {} : { notification: options.notification }),
   ...(options.explicitQueue === undefined ? {} : { explicitQueue: options.explicitQueue }),
@@ -170,6 +173,7 @@ export const Thread = {
       readonly interactionMode?: ProviderInteractionMode;
       readonly branch?: string;
       readonly worktreePath?: string;
+      readonly workflowRun?: OrchestrationV2WorkflowOrigin;
       readonly importedNativeThread?: Extract<
         OrchestrationV2Command,
         { type: "thread.create" }
@@ -191,6 +195,7 @@ export const Thread = {
         interactionMode: options.interactionMode ?? "default",
         branch: options.branch ?? null,
         worktreePath: options.worktreePath ?? null,
+        ...(options.workflowRun === undefined ? {} : { workflowRun: options.workflowRun }),
         ...(options.importedNativeThread === undefined
           ? {}
           : { importedNativeThread: options.importedNativeThread }),

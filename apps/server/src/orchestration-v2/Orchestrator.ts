@@ -19,6 +19,7 @@ import {
   type ChatAttachment,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
 } from "@t3tools/contracts/chatAttachment";
+import { isFactoryHomeThreadId, isRoleThreadOfFactoryHome } from "@t3tools/contracts/factory";
 import { threadIssueKeysEqual } from "@t3tools/contracts/issue";
 import { managedRuntimeModeCeilingMessage } from "@t3tools/contracts/managedPolicy";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -2465,6 +2466,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
     }
     return queue.slice(1);
+  });
+
+  /** A factory's home thread also takes the role threads in its worktree, with what they take. */
+  const deletionCascadeIds = Effect.fn("Orchestrator.deletionCascadeIds")(function* (
+    threadId: ThreadId,
+  ) {
+    const own = yield* liveDeletionCascadeIds(threadId);
+    if (!isFactoryHomeThreadId(threadId)) return own;
+    const home = yield* findThread(threadId);
+    if (home === null || home.worktreePath === null) return own;
+    const { threads, archivedThreads } = yield* projectionStore
+      .getShellSnapshot({ worktreePath: home.worktreePath })
+      .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+    const roles = yield* Effect.forEach(
+      [...threads, ...archivedThreads].filter((thread) => isRoleThreadOfFactoryHome(home, thread)),
+      ({ id }) => Effect.map(liveDeletionCascadeIds(id), (ids) => [id, ...ids]),
+    );
+    return [...new Set([...own, ...roles.flat()])];
   });
 
   const getProjectionWithPendingEvents =
@@ -9334,6 +9353,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? undefined
           : projection.runs.find((run) => run.id === continuedRunId);
     const outputSchema = command.outputSchema ?? continuedRun?.outputSchema;
+    const instructions = command.instructions ?? continuedRun?.instructions;
     const schemaProblem =
       command.outputSchema === undefined
         ? null
@@ -9345,7 +9365,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: schemaProblem,
       });
     }
-    const output = outputSchema === undefined ? {} : { outputSchema };
+    const output = {
+      ...(outputSchema === undefined ? {} : { outputSchema }),
+      ...(instructions === undefined ? {} : { instructions }),
+    };
     if (
       (freshContext || command.outputSchema !== undefined) &&
       (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active")
@@ -19480,6 +19503,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ...continuation,
               modelSelection: run.modelSelection,
               ...(run.outputSchema === undefined ? {} : { outputSchema: run.outputSchema }),
+              ...(run.instructions === undefined ? {} : { instructions: run.instructions }),
             };
           }
         }
@@ -20376,7 +20400,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     >,
   ) =>
     (command.type === "thread.delete"
-      ? liveDeletionCascadeIds(command.threadId)
+      ? deletionCascadeIds(command.threadId)
       : liveSideChatIds(command.threadId)
     ).pipe(
       Effect.flatMap((cascadeIds) =>

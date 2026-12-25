@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
-import { EnvironmentId, NodeId, ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, NodeId, ScheduledTaskId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { FACTORY_WORKFLOW_NAME } from "@t3tools/contracts/factory";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { projectThreadAwarenessV2 } from "@t3tools/shared/agentAwareness";
 import * as DateTime from "effect/DateTime";
@@ -110,6 +111,45 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
             Story.emit(Provider.turnCompleted(t1)),
           ]
         : []),
+    );
+  });
+
+  it.effect("deleting a factory's home thread takes its role threads and nobody else's", () => {
+    const story = Story.make({ name: "lifecycle-factory-delete" });
+    const home = ThreadId.make("factory-home");
+    const role = Thread.ref("factory-implementer");
+    const sideChat = Thread.ref("factory-implementer-side");
+    const elsewhere = Thread.ref("factory-other-implementer");
+    const own = Thread.ref("factory-own");
+    const ownToo = Thread.ref("factory-own-too");
+    const worktree = { worktreePath: "/tmp/factory", branch: "t3code/factory" };
+    const workflowRun = {
+      environmentId: EnvironmentId.make("env"),
+      runId: "run-1",
+      workflow: FACTORY_WORKFLOW_NAME,
+      step: "implement/1",
+    };
+    const isDeleted = (thread: ThreadId, deleted: boolean) =>
+      Story.projection(thread, (p) => assert.equal(p.thread.deletedAt !== null, deleted, thread));
+    return story(
+      Story.when(Thread.create(home, worktree)),
+      Story.when(Thread.create(role, { ...worktree, workflowRun })),
+      Story.when(
+        Thread.create(elsewhere, { ...worktree, worktreePath: "/tmp/factory-2", workflowRun }),
+      ),
+      Story.when(Thread.create(own, worktree)),
+      Story.when(Thread.create(ownToo, worktree)),
+      Story.when(Thread.fork(role, sideChat, { sideChat: true })),
+
+      Story.when(Thread.delete(ownToo)),
+      isDeleted(role, false),
+
+      Story.when(Thread.delete(home)),
+      isDeleted(home, true),
+      isDeleted(role, true),
+      isDeleted(sideChat, true),
+      isDeleted(own, false),
+      isDeleted(elsewhere, false),
     );
   });
 

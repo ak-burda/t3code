@@ -20,6 +20,8 @@ import type { EffortDisplay } from "@t3tools/contracts/settings";
 import { cn } from "~/lib/utils";
 import { resolveComposerTraitsInput } from "./composerProviderState";
 import { useApplyThreadModelPick } from "./useApplyThreadModelPick";
+import { FactoryModelsControl, FactorySwitch } from "../factory/FactoryComposerControls";
+import type { FactoryComposer } from "../factory/useFactoryComposer";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import {
   ComposerEffortColumn,
@@ -85,6 +87,7 @@ export function ComposerControlsBar(props: {
   onModelPickerOpenChange: (open: boolean) => void;
   modelPickerIconClassName: string | undefined;
   getModelDisabledReason: ChatComposerProps["getModelDisabledReason"];
+  factory: FactoryComposer;
 }) {
   const {
     environmentId,
@@ -140,7 +143,8 @@ export function ComposerControlsBar(props: {
     overflowShowsPermissions,
     pickerOwnsModeShortcut,
   } = resolveComposerControlsOwnership({
-    matchesDefault: accessMatchesDefault || props.permissionsShownInStrip,
+    // Factory has no model picker, whose footer holds the default permission.
+    matchesDefault: (accessMatchesDefault && !props.factory.on) || props.permissionsShownInStrip,
     collapsed: composerControlsCollapsed,
     measuredHiddenBlockCount,
   });
@@ -265,7 +269,20 @@ export function ComposerControlsBar(props: {
     </ComposerControl>
   ) : (
     <>
-      {composerModelPicker}
+      {props.factory.offered ? (
+        <FactorySwitch factory={props.factory} size={controlSize} disabled={isSendBusy} />
+      ) : null}
+      {props.factory.on ? (
+        <FactoryModelsControl
+          factory={props.factory}
+          size={controlSize}
+          disabled={isSendBusy}
+          open={modelPickerOpen}
+          onOpenChange={onModelPickerOpenChange}
+        />
+      ) : (
+        composerModelPicker
+      )}
 
       <>
         {restingBlockDefs.map((def, index) => {

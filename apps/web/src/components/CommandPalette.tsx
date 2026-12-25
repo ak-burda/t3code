@@ -140,6 +140,7 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { useScratchProject } from "../hooks/useScratchProject";
+import { useNewFactoryRunItem } from "./factory/useNewFactoryRunItem";
 import { useWorkflowEnvironmentIds } from "./workflows/useWorkflowEnvironmentIds";
 import { useStartTriage } from "../hooks/useStartTriage";
 import { pickTriageEnvironment } from "@t3tools/client-runtime/state/triage-target";
@@ -786,6 +787,10 @@ function OpenCommandPaletteDialog(props: {
     activeDraftThread,
     activeThread: activeThread ?? undefined,
     defaultProjectRef,
+    handleNewThread,
+  });
+  const newFactoryRunItem = useNewFactoryRunItem({
+    projectRef: contextualProjectRef,
     handleNewThread,
   });
   const providersByEnvironment = useEnvironmentProviders();
@@ -1643,6 +1648,7 @@ function OpenCommandPaletteDialog(props: {
           });
         },
       });
+      if (newFactoryRunItem) actionItems.push(newFactoryRunItem);
     }
 
     actionItems.push({

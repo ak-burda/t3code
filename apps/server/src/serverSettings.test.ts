@@ -218,6 +218,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
             defaultModelSelection: createModelSelection(removed, "anthropic/claude-fable-5-2"),
           },
         },
+        factoryReviewerModelSelection: createModelSelection(removed, "anthropic/claude-fable-5-2"),
       });
 
       const settings = yield* service.updateProviderInstance({
@@ -231,6 +232,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         [kept]: { hiddenModels: ["astra"], modelOrder: [] },
       });
       assert.isUndefined(settings.projectSettingsOverrides[projectId]?.defaultModelSelection);
+      assert.isNull(settings.factoryReviewerModelSelection);
     }).pipe(Effect.provide(layerServerSettings())),
   );
 

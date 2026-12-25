@@ -1,5 +1,6 @@
 import { idleCompactionModeLabel } from "@t3tools/client-runtime/contract-labels";
 import type { WorktreeSubmodules } from "@t3tools/contracts/environment";
+import { isFactoryModelSelectionKey } from "@t3tools/contracts/factorySettings";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import {
   DEFAULT_SERVER_SETTINGS,
@@ -82,7 +83,9 @@ function formatValue(
               ? resolve(msg("Source control writer model"))
               : key === "defaultThreadEnvMode" || key === "worktreeSubmodules"
                 ? resolve(msg("Inherit"))
-                : resolve(msg("Not set"));
+                : isFactoryModelSelectionKey(key)
+                  ? resolve(msg("Project default"))
+                  : resolve(msg("Not set"));
   }
   if (typeof value === "boolean") {
     return value
