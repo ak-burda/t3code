@@ -137,7 +137,7 @@ it.layer(layer)("FactoryGit", (it) => {
       yield* commit("rewritten start");
       const rewritten = yield* state;
       assert.deepStrictEqual(yield* round, [
-        `The history was rewritten. Commit ${start.head}, where this round started, is not part of the current commit ${rewritten.head}.`,
+        `The history was rewritten. Commit ${start.head}, where the work started, is not part of the current commit ${rewritten.head}.`,
       ]);
     }),
   );

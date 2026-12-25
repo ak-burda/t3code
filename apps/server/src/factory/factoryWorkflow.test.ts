@@ -59,6 +59,14 @@ const payload: FactoryRunPayload = {
     reviewer: role("reviewer"),
   },
 };
+const blocking = {
+  severity: "blocking",
+  title: "Dark text on dark ground",
+  detail: "The sidebar keeps its color.",
+  file: "src/theme.ts",
+  line: 12,
+} as const;
+const fails: FactoryReview = { summary: "Not yet.", findings: [blocking] };
 const minor = { severity: "minor", title: "A long name", detail: "`x` says little" } as const;
 const passes: FactoryReview = { summary: "Good to use.", findings: [minor] };
 
@@ -188,7 +196,7 @@ const harness = Effect.gen(function* () {
     assert.equal(run.detail, name);
     return (yield* workflows.questions).find((question) => question.name === name)?.request as {
       readonly choices: ReadonlyArray<string>;
-      readonly data: { readonly body: string; readonly planNumber: number };
+      readonly data: { readonly body: string } & Readonly<Record<string, unknown>>;
     };
   });
   /** What `step` of the run was sent, once it has been. */
@@ -203,12 +211,45 @@ const harness = Effect.gen(function* () {
     yield* end(FIRST_TURN, { reply: "The plan. </plan>" });
     yield* asked(runId, "approve/1");
     yield* workflows.answer(runId, "approve/1", { choice: "Approve" }, APP);
-    const implementer = yield* sentTo(runId, "implement/1");
-    worktree.state = { ...worktree.state, head: DONE };
-    yield* end(`${runId}/implement/1/0`, { output: { outcome: "done", summary: "Built it." } });
-    return implementer;
+    return yield* implement(runId, 1, { head: DONE });
   });
-  return { boot, start, asked, over, sentTo, build, end, sent, worktree };
+  /** One turn of the implementer that leaves the worktree as `leaves` says. */
+  const implement = Effect.fnUntraced(function* (
+    runId: string,
+    round: number,
+    leaves: Partial<FactoryWorktreeState>,
+    summary = "Built it.",
+  ) {
+    const given = yield* sentTo(runId, `implement/${round}`);
+    worktree.state = { ...worktree.state, ...leaves };
+    yield* end(`${runId}/implement/${round}/0`, { output: { outcome: "done", summary } });
+    return given;
+  });
+  const review = Effect.fnUntraced(function* (runId: string, round: number, output: FactoryReview) {
+    const given = yield* sentTo(runId, `review/${round}`);
+    yield* end(`${runId}/review/${round}/0`, { output });
+    return given;
+  });
+  /** The planner's status before the question `escalate/<round>`, and that question. */
+  const escalated = Effect.fnUntraced(function* (runId: string, round: number) {
+    const planner = yield* sentTo(runId, `status/${round}`);
+    yield* end(`${runId}/status/${round}/0`, { reply: `Status ${round}.` });
+    return { planner, question: yield* asked(runId, `escalate/${round}`) };
+  });
+  return {
+    boot,
+    start,
+    asked,
+    over,
+    sentTo,
+    build,
+    implement,
+    review,
+    escalated,
+    end,
+    sent,
+    worktree,
+  };
 });
 
 it.effect("a run goes from the plan to the summary, and each role gets what it was set to", () =>
@@ -237,6 +278,7 @@ it.effect("a run goes from the plan to the summary, and each role gets what it w
               rounds: 1,
               summary: "Dark mode is in.",
               findings: [minor],
+              problems: [],
             },
           ],
         );
@@ -291,7 +333,7 @@ it.effect("a run goes from the plan to the summary, and each role gets what it w
 
 it.effect("requested changes go to the planner's thread, and the new plan is what is built", () =>
   Effect.gen(function* () {
-    const { boot, start, asked, over, sentTo, end } = yield* harness;
+    const { boot, start, asked, sentTo, end } = yield* harness;
     yield* boot(
       Effect.gen(function* () {
         const workflows = yield* Workflows.Workflows;
@@ -320,14 +362,6 @@ it.effect("requested changes go to the planner's thread, and the new plan is wha
         const { prompt } = yield* sentTo(runId, "implement/1");
         assert.include(prompt, "Second plan.");
         assert.notInclude(prompt, "First plan.");
-        yield* end(`${runId}/implement/1/0`, {
-          output: { outcome: "blocked", summary: "", reason: "No theme file exists." },
-        });
-        const run = yield* over(runId);
-        assert.deepStrictEqual(
-          [run.status, run.detail],
-          ["stopped", "The implementer is blocked: No theme file exists."],
-        );
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
@@ -401,37 +435,201 @@ it.effect("a run that waits for approval goes on after a restart without plannin
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-it.effect.each([
-  {
-    when: "the reviewer",
-    leaves: { head: LATER },
-    reason: `The worktree is at commit ${LATER}, but the reviewed commit is ${DONE}.`,
-  },
-  {
-    when: "the summary",
-    leaves: { untracked: ["notes.txt", "summary.md"], untrackedTotal: 2 },
-    reason: 'New untracked files: "summary.md".',
-  },
-] as const)(
-  "a run does not pass when $when changes the reviewed work",
-  ({ when, leaves, reason }) =>
-    Effect.gen(function* () {
-      const { boot, start, over, sentTo, build, end, worktree } = yield* harness;
-      yield* boot(
-        Effect.gen(function* () {
-          const runId = yield* start;
-          yield* build(runId);
-          yield* sentTo(runId, "review/1");
-          if (when === "the reviewer") worktree.state = { ...worktree.state, ...leaves };
-          yield* end(`${runId}/review/1/0`, { output: passes });
-          if (when === "the summary") {
-            yield* sentTo(runId, "summary/1");
-            worktree.state = { ...worktree.state, ...leaves };
-            yield* end(`${runId}/summary/1/0`, { reply: "Done." });
-          }
-          const run = yield* over(runId);
-          assert.deepStrictEqual([run.status, run.detail], ["stopped", reason]);
-        }),
-      );
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+it.effect("findings go to the same implementer and a new reviewer, also across a restart", () =>
+  Effect.gen(function* () {
+    const { boot, start, over, sentTo, build, implement, review, end, sent } = yield* harness;
+    const [runId, fix] = yield* boot(
+      Effect.gen(function* () {
+        const runId = yield* start;
+        yield* build(runId);
+        yield* review(runId, 1, fails);
+        // The implementer disagrees, so it leaves the commit as it is.
+        const fix = yield* implement(runId, 2, {}, "The sidebar has a color of its own.");
+        yield* sentTo(runId, "review/2");
+        return [runId, fix] as const;
+      }),
+    );
+    assert.equal(fix.thread, "thread-of-implement/1");
+    assert.isUndefined(fix.model);
+    assert.include(
+      fix.prompt,
+      "- [blocking] Dark text on dark ground (src/theme.ts:12)\n  The sidebar keeps its color.",
+    );
+    yield* boot(
+      Effect.gen(function* () {
+        const second = yield* review(runId, 2, passes);
+        assert.isUndefined(second.thread);
+        assert.include(second.prompt, "The implementer added no commit since the last review");
+        assert.include(second.prompt, "[blocking] Dark text on dark ground");
+        assert.include(second.prompt, "The sidebar has a color of its own.");
+        assert.include(second.prompt, `git diff ${BASE} ${DONE}`);
+        yield* sentTo(runId, "summary/2");
+        yield* end(`${runId}/summary/2/0`, { reply: "Done." });
+        const run = yield* over(runId);
+        assert.equal(run.status, "completed");
+        assert.deepInclude(run.result, { outcome: "passed", rounds: 2, findings: [minor] });
+        assert.deepStrictEqual(
+          sent.map((turn) => turn.origin.step),
+          ["implement/1", "review/1", "implement/2", "review/2", "summary/2"],
+        );
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("three failed rounds ask the user, who can allow three more or accept what is open", () =>
+  Effect.gen(function* () {
+    const { boot, start, asked, over, sentTo, build, implement, review, escalated, end, sent } =
+      yield* harness;
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const runId = yield* start;
+        const unsaved = {
+          uncommitted: [{ path: "a.ts", change: "modified", previousPath: null }],
+          uncommittedTotal: 1,
+        } as const;
+        const saved = { uncommitted: [], uncommittedTotal: 0 };
+
+        yield* build(runId);
+        yield* review(runId, 1, fails);
+        yield* implement(runId, 2, { head: LATER, ...unsaved });
+        // A failed check goes straight back, and the cleaned commit is reviewed.
+        const cleanUp = yield* implement(runId, 3, saved);
+        assert.include(cleanUp.prompt, 'Uncommitted changes: "a.ts" (modified).');
+        const third = yield* review(runId, 3, fails);
+        assert.notInclude(third.prompt, "The implementer added no commit since the last review");
+
+        const { planner, question } = yield* escalated(runId, 3);
+        assert.equal(planner.thread, HOME);
+        assert.deepStrictEqual(question.choices, ["Keep going", "Accept as is", "Stop"]);
+        assert.deepInclude(question.data, { round: 3, reason: "rounds-used-up" });
+        assert.match(question.data.body, /^Status 3\.\n\n## What is open\n/);
+        assert.include(question.data.body, "[blocking] Dark text on dark ground");
+        yield* workflows.signal(
+          { runId, wait: "escalate/3" },
+          { choice: "Accept as is", answeredBySession: APP.sessionId },
+          { id: "agent", answeredBy: "t3 CLI" },
+        );
+        yield* asked(runId, "escalate/3/2");
+        yield* workflows.answer(
+          runId,
+          "escalate/3/2",
+          { choice: "Keep going", reason: "Leave the sidebar alone." },
+          APP,
+        );
+
+        const guided = yield* implement(runId, 4, {});
+        assert.equal(guided.thread, "thread-of-implement/1");
+        assert.include(guided.prompt, "<guidance>\nLeave the sidebar alone.\n</guidance>");
+        assert.include((yield* review(runId, 4, fails)).prompt, "Leave the sidebar alone.");
+        yield* implement(runId, 5, {});
+        yield* review(runId, 5, fails);
+        yield* implement(runId, 6, { head: DONE, ...unsaved });
+        yield* escalated(runId, 6);
+        yield* workflows.answer(runId, "escalate/6", { choice: "Accept as is" }, APP);
+
+        const problems = [
+          'Uncommitted changes: "a.ts" (modified).',
+          `No reviewer saw commit ${DONE}. The last review was of ${LATER}.`,
+        ];
+        const { prompt } = yield* sentTo(runId, "summary/6");
+        for (const open of [...problems, "[blocking] Dark text on dark ground"]) {
+          assert.include(prompt, open);
+        }
+        yield* end(`${runId}/summary/6/0`, { reply: "As far as it got." });
+        const run = yield* over(runId);
+        assert.deepStrictEqual(
+          [run.status, run.result],
+          [
+            "completed",
+            {
+              outcome: "accepted",
+              branch: "t3code/dark-mode",
+              headCommit: DONE,
+              rounds: 6,
+              summary: "As far as it got.",
+              findings: [blocking],
+              problems,
+            },
+          ],
+        );
+        assert.notInclude(
+          sent.map((turn) => turn.origin.step),
+          "review/2",
+        );
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a blocked implementer asks the user at once, who can stop the run", () =>
+  Effect.gen(function* () {
+    const { boot, start, asked, over, sentTo, escalated, end } = yield* harness;
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const runId = yield* start;
+        yield* end(FIRST_TURN, { reply: "The plan." });
+        yield* asked(runId, "approve/1");
+        yield* workflows.answer(runId, "approve/1", { choice: "Approve" }, APP);
+        yield* sentTo(runId, "implement/1");
+        yield* end(`${runId}/implement/1/0`, {
+          output: { outcome: "blocked", summary: "", reason: "No theme file exists." },
+        });
+        const { question } = yield* escalated(runId, 1);
+        assert.deepInclude(question.data, { round: 1, reason: "blocked" });
+        assert.include(question.data.body, "The implementer is blocked: No theme file exists.");
+        assert.include(question.data.body, "There is no new commit.");
+        yield* workflows.answer(runId, "escalate/1", { choice: "Stop", reason: "Later" }, APP);
+        const run = yield* over(runId);
+        assert.deepStrictEqual(
+          [run.status, run.detail],
+          ["stopped", "Stopped after round 1: Later"],
+        );
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a run does not pass when a reviewer or the summary changes the reviewed work", () =>
+  Effect.gen(function* () {
+    const { boot, start, over, sentTo, build, implement, review, escalated, end, worktree } =
+      yield* harness;
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const runId = yield* start;
+        const leftover = { untracked: ["notes.txt", "summary.md"], untrackedTotal: 2 };
+
+        yield* build(runId);
+        yield* sentTo(runId, "review/1");
+        worktree.state = { ...worktree.state, head: LATER };
+        yield* review(runId, 1, { summary: "Good.", findings: [] });
+        const told = yield* implement(runId, 2, {});
+        assert.include(
+          told.prompt,
+          `The worktree is at commit ${LATER}, but the reviewed commit is ${DONE}.`,
+        );
+        assert.include((yield* review(runId, 2, passes)).prompt, `git diff ${BASE} ${LATER}`);
+
+        yield* sentTo(runId, "summary/2");
+        worktree.state = { ...worktree.state, ...leftover };
+        yield* end(`${runId}/summary/2/0`, { reply: "Done." });
+        const { question } = yield* escalated(runId, 2);
+        assert.deepInclude(question.data, { round: 2, reason: "changed-after-review" });
+        assert.include(question.data.body, 'New untracked files: "summary.md".');
+        yield* workflows.answer(runId, "escalate/2", { choice: "Accept as is" }, APP);
+        yield* sentTo(runId, "summary/2/2");
+        yield* end(`${runId}/summary/2/2/0`, { reply: "Done, with a file left over." });
+        const run = yield* over(runId);
+        assert.equal(run.status, "completed");
+        assert.deepInclude(run.result, {
+          outcome: "accepted",
+          headCommit: LATER,
+          problems: ['New untracked files: "summary.md".'],
+        });
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

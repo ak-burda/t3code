@@ -100,7 +100,7 @@ export function judgeRound(input: {
   }
   if (!input.startIsAncestor) {
     return [
-      `The history was rewritten. Commit ${input.start.head}, where this round started, is not part of the current commit ${input.now.head}.`,
+      `The history was rewritten. Commit ${input.start.head}, where the work started, is not part of the current commit ${input.now.head}.`,
       ...problems,
     ];
   }

@@ -66,19 +66,30 @@ export const FactoryReview = Schema.Struct({
 export type FactoryReview = typeof FactoryReview.Type;
 
 export const FactoryRunResult = Schema.Struct({
-  outcome: Schema.Literals(["passed"]),
+  /** `accepted` when the user ended the run with work that had not passed. */
+  outcome: Schema.Literals(["passed", "accepted"]),
+  /** The branch the work belongs on. */
   branch: Schema.String,
   headCommit: Schema.String,
+  /** All of the run's rounds, across every "Keep going". */
   rounds: PositiveInt,
   /** The planner's closing message. */
   summary: Schema.String,
   /** What the last review left open. */
   findings: Schema.Array(FactoryFinding),
+  /**
+   * What else is open in accepted work, each in a sentence: no commit, uncommitted files, a commit
+   * no reviewer saw, what the implementer is blocked on. Empty when the run passed.
+   */
+  problems: Schema.Array(Schema.String),
 });
 export type FactoryRunResult = typeof FactoryRunResult.Type;
 
 /** The kinds of question a run asks, as `WorkflowQuestion.kind` has them. */
-export const FACTORY_QUESTION_KIND = { planApproval: "plan-approval" } as const;
+export const FACTORY_QUESTION_KIND = {
+  planApproval: "plan-approval",
+  escalation: "escalation",
+} as const;
 
 /** The Workflows screens show these values on their buttons, so they read as labels. */
 export const FACTORY_APPROVAL_CHOICE = {
@@ -96,6 +107,32 @@ export const FactoryApprovalData = Schema.Struct({
 });
 export type FactoryApprovalData = typeof FactoryApprovalData.Type;
 
+export const FACTORY_ESCALATION_CHOICE = {
+  keepGoing: "Keep going",
+  accept: "Accept as is",
+  stop: "Stop",
+} as const;
+
+export const FactoryEscalationReason = Schema.Literals([
+  /** Three rounds in a row did not pass. */
+  "rounds-used-up",
+  /** The implementer needs a decision. */
+  "blocked",
+  /** The work passed, then the worktree changed while the summary was written. */
+  "changed-after-review",
+]);
+export type FactoryEscalationReason = typeof FactoryEscalationReason.Type;
+
+/** `data` in the request of an escalation question. */
+export const FactoryEscalationData = Schema.Struct({
+  /** The planner's status, then what is open, as markdown. */
+  body: Schema.String,
+  /** The run's last round so far. */
+  round: PositiveInt,
+  reason: FactoryEscalationReason,
+});
+export type FactoryEscalationData = typeof FactoryEscalationData.Type;
+
 export const FactoryStage = Schema.Literals([
   "plan",
   "approve",
@@ -104,6 +141,9 @@ export const FactoryStage = Schema.Literals([
   "check",
   "review",
   "verify",
+  "status",
+  "escalate",
+  "accept",
   "summary",
 ]);
 export type FactoryStage = typeof FactoryStage.Type;
@@ -112,7 +152,7 @@ export interface FactoryStep {
   readonly stage: FactoryStage;
   /** The plan for `plan` and `approve`, the round for the rest. */
   readonly number: number;
-  /** Above 1 when the same question was asked, or the same commit verified, once more. */
+  /** Above 1 when the same question was asked, or the same round looked at or summed up, once more. */
   readonly attempt: number;
 }
 
