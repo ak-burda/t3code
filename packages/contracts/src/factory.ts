@@ -1,11 +1,30 @@
 import * as Schema from "effect/Schema";
 
-import { PositiveInt, ProjectId, RunId, ThreadId } from "./baseSchemas.ts";
+import {
+  CommandId,
+  GitRefName,
+  MessageId,
+  NonNegativeInt,
+  PositiveInt,
+  ProjectId,
+  RunId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
+import { ChatAttachment } from "./chatAttachment.ts";
+import { OrchestrationMessageContext } from "./composerContext.ts";
 import { ModelSelection } from "./modelSelection.ts";
+import { OrchestrationV2CreationSource, ThreadGroup } from "./orchestrationV2.ts";
 import { RuntimeMode } from "./providerPolicy.ts";
 
 export const FACTORY_WORKFLOW_NAME = "t3-factory";
 export const FACTORY_WORKFLOW_VERSION = 1;
+
+/** Marks a home thread, so a client knows one from its id alone, before any run is loaded. */
+export const FACTORY_HOME_THREAD_PREFIX = "factory-";
+export const isFactoryHomeThreadId = (threadId: string): boolean =>
+  threadId.startsWith(FACTORY_HOME_THREAD_PREFIX) &&
+  threadId.length > FACTORY_HOME_THREAD_PREFIX.length;
 
 // Together these keep the longest message to a role below what a provider turn accepts.
 export const FACTORY_TASK_MAX_CHARS = 30_000;
@@ -24,7 +43,8 @@ export const FactoryRoleSettings = Schema.Struct({
 export type FactoryRoleSettings = typeof FactoryRoleSettings.Type;
 
 export const FactoryRunPayload = Schema.Struct({
-  homeThreadId: ThreadId,
+  // The workflow can also be started by name, and must not take over an ordinary thread then.
+  homeThreadId: ThreadId.check(Schema.makeFilter(isFactoryHomeThreadId)),
   /** The planner's first turn, which the launch of the home thread started. */
   plannerRunId: RunId,
   projectId: ProjectId,
@@ -38,6 +58,60 @@ export const FactoryRunPayload = Schema.Struct({
   }),
 });
 export type FactoryRunPayload = typeof FactoryRunPayload.Type;
+
+/** A normal launch into a new worktree, with a model for each role in place of the one model. */
+export const FactoryStartInput = Schema.Struct({
+  /** A repeat with the same id gives the same thread and the same run. */
+  commandId: CommandId,
+  creationSource: Schema.optional(OrchestrationV2CreationSource),
+  /** Made by the client. Starts with `FACTORY_HOME_THREAD_PREFIX`. */
+  homeThreadId: ThreadId,
+  projectId: ProjectId,
+  title: TrimmedNonEmptyString,
+  generateTitle: Schema.optional(Schema.Boolean),
+  runtimeMode: RuntimeMode,
+  workspaceStrategy: Schema.Struct({
+    type: Schema.Literal("worktree"),
+    baseRef: Schema.optionalKey(GitRefName),
+    branch: Schema.optional(GitRefName),
+    startFromOrigin: Schema.optional(Schema.Boolean),
+  }),
+  /** Ignored while Thread groups is off. */
+  group: Schema.optional(ThreadGroup),
+  message: Schema.Struct({
+    messageId: MessageId,
+    text: Schema.String,
+    context: Schema.optional(OrchestrationMessageContext),
+    attachments: Schema.Array(ChatAttachment),
+  }),
+  /** Models for this run only. A role left out gets the project's model for new threads. */
+  models: Schema.Struct({
+    planner: Schema.optional(ModelSelection),
+    implementer: Schema.optional(ModelSelection),
+    reviewer: Schema.optional(ModelSelection),
+  }),
+});
+export type FactoryStartInput = typeof FactoryStartInput.Type;
+
+export const FactoryStartResult = Schema.Struct({
+  homeThreadId: ThreadId,
+  runId: Schema.String,
+  /** The task message's commit sequence, as a normal launch returns it. */
+  sequence: Schema.optionalKey(NonNegativeInt),
+});
+export type FactoryStartResult = typeof FactoryStartResult.Type;
+
+/** Nothing was created. The message says what to change. */
+export class FactoryStartRefusedError extends Schema.TaggedError<FactoryStartRefusedError>()(
+  "FactoryStartRefusedError",
+  { message: Schema.String },
+) {}
+
+/** The home thread may exist without its run. Repeating the same start completes it. */
+export class FactoryStartError extends Schema.TaggedError<FactoryStartError>()(
+  "FactoryStartError",
+  { message: Schema.String, cause: Schema.optional(Schema.Defect()) },
+) {}
 
 const ResultText = Schema.String.check(Schema.isMaxLength(RESULT_TEXT_MAX_CHARS));
 

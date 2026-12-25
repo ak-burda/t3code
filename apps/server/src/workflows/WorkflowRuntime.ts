@@ -81,6 +81,12 @@ export class WorkflowDefinitions extends Context.Service<
   }
 >()("t3/workflows/WorkflowRuntime/WorkflowDefinitions") {}
 
+/** The definitions that ship with the server. Read each time workflows are turned on, never while off. */
+export const BuiltInWorkflows = Context.Reference<Effect.Effect<ReadonlyArray<WorkflowDefinition>>>(
+  "t3/workflows/WorkflowRuntime/BuiltInWorkflows",
+  { defaultValue: () => Effect.succeed([]) },
+);
+
 const isDefinition = (value: unknown): value is WorkflowDefinition =>
   typeof value === "object" &&
   value !== null &&
@@ -1104,6 +1110,7 @@ export const layer = Layer.effectContext(
           Effect.map((rows) => rows.length > 0),
           Effect.orElseSucceed(() => true),
         ),
+        yield* BuiltInWorkflows,
       ),
       where,
     );
