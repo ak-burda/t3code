@@ -126,7 +126,10 @@ export function withCreationProvenance(
       } = command;
       return { ...rest, ...provenance };
     }
-    case "message.dispatch":
+    case "message.dispatch": {
+      const { instructions: _instructions, ...rest } = command;
+      return { ...rest, ...provenance };
+    }
     case "runtime-request.respond":
     case "thread.fork":
     case "thread.merge_back":

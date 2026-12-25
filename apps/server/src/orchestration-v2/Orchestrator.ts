@@ -9306,6 +9306,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (continuedRunId === undefined
         ? undefined
         : projection.runs.find((run) => run.id === continuedRunId)?.outputSchema);
+    const instructions =
+      command.instructions ??
+      (continuedRunId === undefined
+        ? undefined
+        : projection.runs.find((run) => run.id === continuedRunId)?.instructions);
     const schemaProblem =
       command.outputSchema === undefined
         ? null
@@ -9317,7 +9322,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: schemaProblem,
       });
     }
-    const output = outputSchema === undefined ? {} : { outputSchema };
+    const output = {
+      ...(outputSchema === undefined ? {} : { outputSchema }),
+      ...(instructions === undefined ? {} : { instructions }),
+    };
     if (
       (freshContext || command.outputSchema !== undefined) &&
       (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active")
@@ -19415,6 +19423,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ...continuation,
               modelSelection: run.modelSelection,
               ...(run.outputSchema === undefined ? {} : { outputSchema: run.outputSchema }),
+              ...(run.instructions === undefined ? {} : { instructions: run.instructions }),
             };
           }
         }

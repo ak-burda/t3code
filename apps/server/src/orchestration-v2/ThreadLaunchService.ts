@@ -114,6 +114,8 @@ export interface ThreadLaunchInitialMessage {
     | undefined;
   /** Ask the first run for a result as data matching this JSON Schema. */
   readonly outputSchema?: Readonly<Record<string, Schema.Json>> | undefined;
+  /** Text only the first run's provider sees, after `text`. */
+  readonly instructions?: string | undefined;
 }
 
 export interface ThreadLaunchInput {
@@ -1718,6 +1720,9 @@ const make = Effect.gen(function* () {
               ...(input.initialMessage.outputSchema === undefined
                 ? {}
                 : { outputSchema: input.initialMessage.outputSchema }),
+              ...(input.initialMessage.instructions === undefined
+                ? {}
+                : { instructions: input.initialMessage.instructions }),
               ...(input.generateTitle === true ? { titleSeed: input.title } : {}),
             };
       const claimDispatch =

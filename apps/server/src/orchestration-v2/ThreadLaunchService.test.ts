@@ -406,7 +406,7 @@ it.live("a run asked for a result stores what its agent submits once it fits the
       });
       const launched = yield* launches.launch({
         ...input,
-        initialMessage: { ...input.initialMessage!, outputSchema },
+        initialMessage: { ...input.initialMessage!, outputSchema, instructions: "Role brief" },
       });
       const submit = (command: string, json: string) =>
         threads.submitRunOutput({
@@ -425,6 +425,7 @@ it.live("a run asked for a result stores what its agent submits once it fits the
         (run) => run.id === accepted.runId,
       );
       assert.deepStrictEqual(stored?.outputSchema, outputSchema);
+      assert.equal(stored?.instructions, "Role brief");
       assert.deepStrictEqual(stored?.output?.value, { verdict: "merge", note: "kept" });
 
       // Asking for a structured result queues instead of steering into an active run.

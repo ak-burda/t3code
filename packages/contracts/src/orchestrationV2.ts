@@ -1010,6 +1010,11 @@ export const OrchestrationV2Run = Schema.Struct({
   /** The JSON Schema of the result this run was asked to return as data. */
   outputSchema: Schema.optional(Schema.Record(Schema.String, Schema.Json)),
   /**
+   * Text the provider gets after the user's own words, such as a workflow role's brief. The stored
+   * message never holds it, and the server leaves it out of the runs it sends to clients.
+   */
+  instructions: Schema.optional(Schema.String),
+  /**
    * Its own field, written by its own event: lifecycle writers hold a copy of the run from when
    * the turn started, and their updates must not put an unanswered run back.
    */
@@ -3684,6 +3689,7 @@ export const OrchestrationV2Command = Schema.Union([
         senderThreadId: Schema.optional(ThreadId),
         linkedSender: Schema.optional(OrchestrationV2LinkedSender),
         outputSchema: Schema.optional(Schema.Record(Schema.String, Schema.Json)),
+        instructions: Schema.optional(Schema.String),
         workspaceStrategy: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
       }),
     ),
@@ -3963,6 +3969,8 @@ export const OrchestrationV2Command = Schema.Union([
     freshContext: Schema.optional(Schema.Boolean),
     /** Asks the run for a result as data matching this JSON Schema. Never steers. */
     outputSchema: Schema.optional(Schema.Record(Schema.String, Schema.Json)),
+    /** Only the server sets this: the run's `instructions`. */
+    instructions: Schema.optional(Schema.String),
     commandId: CommandId,
     threadId: ThreadId,
     messageId: MessageId,
