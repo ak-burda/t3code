@@ -410,6 +410,8 @@ function settingsSections(input: {
           icon: "mic",
           title: m(msg("Voice")),
           terms: [
+            msg("Model memory"),
+            msg("Unload now"),
             msg("Raw audio"),
             msg({ context: "settings search keyword" })`microphone`,
             msg({ context: "settings search keyword" })`dictation`,
@@ -543,6 +545,8 @@ function settingsSections(input: {
           title: m(msg("Worktrees")),
           disabled: noServer,
           terms: [
+            msg("Worktree branch naming"),
+            msg("Branch naming instructions"),
             msg({ context: "settings search keyword" })`worktree`,
             msg({ context: "settings search keyword" })`branch naming`,
             msg({ context: "settings search keyword" })`branch prefix`,
