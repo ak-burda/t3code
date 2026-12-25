@@ -26,6 +26,22 @@ export const isFactoryHomeThreadId = (threadId: string): boolean =>
   threadId.startsWith(FACTORY_HOME_THREAD_PREFIX) &&
   threadId.length > FACTORY_HOME_THREAD_PREFIX.length;
 
+/**
+ * Whether a thread goes when `home` is deleted: the implementer or a reviewer in its worktree,
+ * which cannot be removed while a thread is left in it. The server decides, and clients foresee it.
+ */
+export const isRoleThreadOfFactoryHome = (
+  home: { readonly id: string; readonly worktreePath: string | null },
+  thread: {
+    readonly worktreePath?: string | null;
+    readonly workflowRun?: { readonly workflow: string } | null | undefined;
+  },
+): boolean =>
+  isFactoryHomeThreadId(home.id) &&
+  home.worktreePath !== null &&
+  thread.worktreePath === home.worktreePath &&
+  thread.workflowRun?.workflow === FACTORY_WORKFLOW_NAME;
+
 // Together these keep the longest message to a role below what a provider turn accepts.
 export const FACTORY_TASK_MAX_CHARS = 30_000;
 export const FACTORY_ROLE_INSTRUCTIONS_MAX_CHARS = 8_000;

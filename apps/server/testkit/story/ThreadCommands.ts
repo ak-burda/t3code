@@ -16,6 +16,7 @@ import type {
   OrchestrationV2Notification,
   OrchestrationV2StoredEvent,
   OrchestrationV2ThreadProjection,
+  OrchestrationV2WorkflowOrigin,
 } from "@t3tools/contracts/orchestrationV2";
 import type {
   ProviderApprovalDecision,
@@ -166,6 +167,7 @@ export const Thread = {
       readonly interactionMode?: ProviderInteractionMode;
       readonly branch?: string;
       readonly worktreePath?: string;
+      readonly workflowRun?: OrchestrationV2WorkflowOrigin;
     } = {},
   ): CommandBuilder => ({
     _tag: "CommandBuilder",
@@ -183,6 +185,7 @@ export const Thread = {
         interactionMode: options.interactionMode ?? "default",
         branch: options.branch ?? null,
         worktreePath: options.worktreePath ?? null,
+        ...(options.workflowRun === undefined ? {} : { workflowRun: options.workflowRun }),
         createdBy: "user",
         creationSource: "web",
       }),

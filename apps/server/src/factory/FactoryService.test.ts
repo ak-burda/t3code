@@ -9,11 +9,13 @@ import {
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
@@ -71,6 +73,7 @@ const makeFixture = (options: {
   readonly start?: (
     start: Workflows.Workflows["Service"]["start"],
   ) => Workflows.Workflows["Service"]["start"];
+  readonly onListRefused?: Effect.Effect<unknown>;
 }) => {
   /** How often the built-in definitions were asked for. */
   const loads = { count: 0 };
@@ -114,14 +117,14 @@ const makeFixture = (options: {
       Workflows.Workflows.of({
         ...workflows,
         start: options.start?.(workflows.start) ?? workflows.start,
+        list: (filter) =>
+          workflows.list(filter).pipe(Effect.tapError(() => options.onListRefused ?? Effect.void)),
       }),
     ),
   ).pipe(Layer.provide(WorkflowRuntime.layer.pipe(Layer.provide(layerBuiltIn))));
-  const layer = FactoryService.layer.pipe(
-    Layer.provideMerge(layerWorkflows),
-    Layer.provideMerge(layerServices),
-  );
-  return { loads, layer };
+  const layerServer = layerWorkflows.pipe(Layer.provideMerge(layerServices));
+  const layer = FactoryService.layer.pipe(Layer.provideMerge(layerServer));
+  return { loads, layer, layerServer };
 };
 
 const makeProject = Effect.fn("factoryTest.makeProject")(function* (
@@ -429,4 +432,79 @@ it.live("with Workflows off a start is refused, and the definition is never load
     assert.deepStrictEqual(yield* threads.listProjectThreads({ includeSubagents: true }), []);
     assert.equal(loads.count, 0);
   }).pipe(Effect.provide(layer), Effect.scoped);
+});
+
+it.live("a run ends with its home thread, also one that goes while nobody can cancel it", () => {
+  const refusal = Deferred.makeUnsafe<void>();
+  const { layerServer } = makeFixture({
+    settings: enabled,
+    onListRefused: Deferred.succeed(refusal, undefined),
+  });
+  return Effect.gen(function* () {
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const workflows = yield* Workflows.Workflows;
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const projectId = yield* makeProject("repo", ["."]);
+    const startRun = Effect.fnUntraced(function* (name: string) {
+      const factory = yield* FactoryService.FactoryService;
+      return yield* factory.start(
+        startInput(projectId, {
+          commandId: CommandId.make(`start-${name}`),
+          homeThreadId: ThreadId.make(`factory-${name}`),
+          message: { messageId: MessageId.make(`message-${name}`) },
+        }),
+      );
+    });
+    const change = (
+      type: "thread.archive" | "thread.unarchive" | "thread.delete",
+      { homeThreadId }: { readonly homeThreadId: ThreadId },
+    ) =>
+      threads.dispatch({
+        type,
+        commandId: CommandId.make(`${type}-${homeThreadId}`),
+        threadId: homeThreadId,
+      });
+    const ended = ({ runId }: { readonly runId: string }) =>
+      Effect.map(
+        workflows.waitFor(runId, (run) => run.endedAt !== null),
+        ({ status, detail }) => ({ status, detail }),
+      );
+    const byThread = {
+      status: "cancelled",
+      detail: "Its factory thread was archived or deleted",
+    } as const;
+
+    // As if the server had stopped right after the archive.
+    const missed = yield* startRun("missed").pipe(Effect.provide(FactoryService.layer));
+    yield* change("thread.archive", missed);
+    assert.equal((yield* workflows.get(missed.runId)).run.endedAt, null);
+
+    yield* Effect.gen(function* () {
+      assert.deepStrictEqual(yield* ended(missed), byThread);
+
+      const stopped = yield* startRun("stopped");
+      const archived = yield* startRun("archived");
+      const deleted = yield* startRun("deleted");
+      yield* workflows.cancel(stopped.runId, "By hand");
+      yield* change("thread.delete", stopped);
+      yield* change("thread.archive", archived);
+      yield* change("thread.delete", deleted);
+      assert.deepStrictEqual(yield* ended(archived), byThread);
+      assert.deepStrictEqual(yield* ended(deleted), byThread);
+      assert.deepStrictEqual(yield* ended(stopped), { status: "cancelled", detail: "By hand" });
+      yield* change("thread.unarchive", archived);
+      assert.deepStrictEqual(yield* ended(archived), byThread);
+
+      const refused = yield* startRun("refused");
+      yield* settings.updateSettings({ workflowsEnabled: false });
+      yield* workflows.counts.pipe(
+        Stream.filter(({ active }) => active === 0),
+        Stream.runHead,
+      );
+      yield* change("thread.delete", refused);
+      yield* Deferred.await(refusal);
+      yield* settings.updateSettings({ workflowsEnabled: true });
+      assert.deepStrictEqual(yield* ended(refused), byThread);
+    }).pipe(Effect.provide(FactoryService.layer));
+  }).pipe(Effect.provide(layerServer), Effect.scoped);
 });

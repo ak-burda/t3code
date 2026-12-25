@@ -21,6 +21,7 @@ import {
 } from "@t3tools/contracts/auth";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { isFactoryHomeThreadId, isRoleThreadOfFactoryHome } from "@t3tools/contracts/factory";
 import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
@@ -644,11 +645,32 @@ export function useThreadActions() {
             input: { threadId: threadRef.threadId },
           })
         : null;
-    const entries =
-      family?._tag === "Success" ? [...knownThreads, ...family.value.threads] : knownThreads;
-    const removedIds = new Set<ThreadId>(deletedIds);
+    const entries = [...knownThreads, ...(family?._tag === "Success" ? family.value.threads : [])];
+    // The shell can leave out a factory's settled role threads, and they are no family of its home
+    // thread, so they are read as the families of the other threads in the worktree.
+    if (family !== null && thread.worktreePath !== null && isFactoryHomeThreadId(thread.id)) {
+      const occupants = await loadWorktreeThreadIds({
+        environmentId: threadRef.environmentId,
+        input: { worktreePath: thread.worktreePath },
+      });
+      const listed = new Set(entries.map((entry) => entry.id));
+      const occupantFamilies = await Promise.all(
+        (occupants._tag === "Success" ? occupants.value.threadIds : [])
+          .filter((threadId) => !listed.has(threadId))
+          .map((threadId) =>
+            loadThreadFamily({ environmentId: threadRef.environmentId, input: { threadId } }),
+          ),
+      );
+      for (const found of occupantFamilies) {
+        if (found._tag === "Success") entries.push(...found.value.threads);
+      }
+    }
+    const removedIds = new Set<ThreadId>([
+      ...(deletedIds ?? []),
+      ...entries.filter((entry) => isRoleThreadOfFactoryHome(thread, entry)).map(({ id }) => id),
+    ]);
     const visited = new Set<ThreadId>([threadRef.threadId, ...removedIds]);
-    // Mirror Orchestrator.liveDeletionCascadeIds: side chats and subagents cascade.
+    // Mirror Orchestrator.deletionCascadeIds: side chats, subagents and a factory's roles cascade.
     for (const parentId of visited) {
       for (const { id, lineage } of entries) {
         if (lineage.parentThreadId !== parentId) continue;

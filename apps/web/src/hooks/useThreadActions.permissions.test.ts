@@ -4,6 +4,7 @@ import {
 } from "@t3tools/contracts/auth";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { FACTORY_WORKFLOW_NAME } from "@t3tools/contracts/factory";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -48,6 +49,10 @@ const state = vi.hoisted(() => ({
       relationshipToParent?: "fork" | "subagent" | null;
       sideChat?: boolean;
     };
+    worktreePath?: string;
+    workflowRun?: { workflow: string };
+    /** Only in the family of this thread. Left out, it is in every one. */
+    familyOf?: ThreadId;
   }[],
   worktreeThreadIds: [] as ThreadId[],
   requests: [] as { action: string; environmentId: string; input: { threadId?: string } }[],
@@ -99,11 +104,17 @@ vi.mock("../state/use-atom-command", () => ({
     },
 }));
 vi.mock("../state/use-atom-query-runner", () => ({
-  useAtomQueryRunner: (family: unknown) => async (environmentId: string) =>
+  useAtomQueryRunner: (family: unknown) => async (query: unknown) =>
     family === "threadFamily"
       ? state.familyLookupFails
         ? AsyncResult.failure(Cause.fail(new Error("Family lookup failed")))
-        : AsyncResult.success({ threads: state.familyThreads })
+        : AsyncResult.success({
+            threads: state.familyThreads.filter(
+              ({ familyOf }) =>
+                familyOf === undefined ||
+                familyOf === (query as { input: { threadId: ThreadId } }).input.threadId,
+            ),
+          })
       : family === "worktreeThreadIds"
         ? AsyncResult.success({ threadIds: state.worktreeThreadIds })
         : family === "archivedShellSnapshot"
@@ -120,7 +131,7 @@ vi.mock("../state/use-atom-query-runner", () => ({
             ? AsyncResult.failure(Cause.fail(new Error("Session lookup failed")))
             : AsyncResult.success({
                 authenticated: true,
-                scopes: [...(state.scopes.get(environmentId) ?? [])],
+                scopes: [...(state.scopes.get(query as string) ?? [])],
                 auth: { serverUpdateScope: "environment:maintain" },
               }),
 }));
@@ -502,10 +513,11 @@ describe("thread action permissions", () => {
   async function expectWorktreeDelete(
     expected: "removed" | "kept",
     source: "live" | "archived" = "live",
+    ref = target,
   ) {
     state.confirm.mockClear();
     state.requests = [];
-    expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
+    expect((await useThreadActions().deleteThread(ref))._tag).toBe("Success");
     expect(state.confirm).toHaveBeenCalledTimes(expected === "removed" ? 1 : 0);
     expect(state.requests.map((request) => request.action)).toEqual([
       ...(source === "live" ? ["stopSession"] : []),
@@ -554,6 +566,40 @@ describe("thread action permissions", () => {
 
     state.familyLookupFails = true;
     await expectWorktreeDelete("kept");
+  });
+
+  it("offers to delete a factory's worktree that only its role threads share", async () => {
+    const home = { ...target, threadId: ThreadId.make("factory-home") };
+    const roleId = ThreadId.make("review");
+    const subagentId = ThreadId.make("review-subagent");
+    const worktreePath = "/worktrees/thread";
+    seedWorktreeThread();
+    state.serverConfig.shellThreadFamilies = true;
+    state.worktreeThreadIds = [home.threadId, roleId, subagentId];
+    // The shell leaves both out, and the home thread's own family has neither.
+    state.familyThreads = [
+      {
+        id: subagentId,
+        familyOf: roleId,
+        lineage: { parentThreadId: roleId, relationshipToParent: "subagent" },
+      },
+      {
+        id: roleId,
+        familyOf: roleId,
+        lineage: { parentThreadId: null },
+        worktreePath,
+        workflowRun: { workflow: FACTORY_WORKFLOW_NAME },
+      },
+    ];
+    state.threads[0]!.id = home.threadId;
+    await expectWorktreeDelete("removed", "live", home);
+
+    state.threads = [];
+    state.archivedThreads = [archivedShell(home.threadId, worktreePath)];
+    await expectWorktreeDelete("removed", "archived", home);
+
+    state.worktreeThreadIds.push(ThreadId.make("own-thread"));
+    await expectWorktreeDelete("kept", "archived", home);
   });
 
   it("keeps the worktree when a regular fork child shares it", async () => {

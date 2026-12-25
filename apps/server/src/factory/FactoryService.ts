@@ -1,4 +1,4 @@
-import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   FACTORY_HOME_THREAD_PREFIX,
   FACTORY_TASK_MAX_CHARS,
@@ -24,6 +24,7 @@ import type * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 
 import type * as DocumentText from "../provider/DocumentText.ts";
 import type * as ServerConfig from "../config.ts";
@@ -35,6 +36,7 @@ import * as ThreadMessageIntake from "../orchestration-v2/ThreadMessageIntake.ts
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { subjectReference } from "../workflows/WorkflowForge.ts";
@@ -242,6 +244,71 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const logged = <E>(cancelling: Effect.Effect<void, E>) =>
+    cancelling.pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Could not cancel the run of an archived or deleted factory thread", {
+          cause,
+        }),
+      ),
+    );
+  /** Stops the agent at work too. A run that has ended stays as it is. */
+  const cancelRunOf = Effect.fn("FactoryService.cancelRunOf")(function* (homeThreadId: ThreadId) {
+    const runs = yield* workflows.list({ subject: homeThreadId });
+    yield* Effect.forEach(
+      runs.filter((run) => run.workflow === FACTORY_WORKFLOW_NAME && run.endedAt === null),
+      ({ runId }) => workflows.cancel(runId, "Its factory thread was archived or deleted"),
+      { discard: true },
+    );
+  });
+  const cancelIfHomeIsGone = Effect.fn("FactoryService.cancelIfHomeIsGone")(function* (
+    homeThreadId: ThreadId,
+  ) {
+    const home = yield* threads.getThreadShell(homeThreadId);
+    if (home === null || home.deletedAt !== null || home.archivedAt !== null) {
+      yield* cancelRunOf(homeThreadId);
+    }
+  });
+  const cancelRunsWithoutHome = Effect.fn("FactoryService.cancelRunsWithoutHome")(function* () {
+    for (const status of ["running", "waiting", "paused"] as const) {
+      for (const { workflow, subject } of yield* workflows.list({ status })) {
+        if (workflow !== FACTORY_WORKFLOW_NAME || subject === undefined) continue;
+        yield* logged(cancelIfHomeIsGone(ThreadId.make(subject.key)));
+      }
+    }
+  });
+  // Nothing while workflows are off, when no run goes on and none can be cancelled.
+  const anyRunActive = workflows.counts.pipe(
+    Stream.filter(({ active }) => active > 0),
+    Stream.runHead,
+  );
+  const cancelOnceOn = (homeThreadId: ThreadId): ReturnType<typeof cancelRunOf> =>
+    cancelRunOf(homeThreadId).pipe(
+      Effect.catchTags({
+        WorkflowInputError: () =>
+          Effect.andThen(
+            anyRunActive,
+            Effect.suspend(() => cancelOnceOn(homeThreadId)),
+          ),
+      }),
+    );
+  yield* forkParked(
+    threads.streamReactorEvents("lifecycle").pipe(
+      Stream.filter(
+        (event) =>
+          isFactoryHomeThreadId(event.threadId) &&
+          (event.type === "thread.archived" || event.type === "thread.deleted"),
+      ),
+      Stream.mapEffect((event) => logged(cancelOnceOn(event.threadId)), {
+        concurrency: "unbounded",
+      }),
+      Stream.runDrain,
+      Effect.catchCause((cause) => Effect.logWarning("Factory event stream failed", { cause })),
+    ),
+  );
+  // An event is missed when the server stops before the run is cancelled.
+  yield* forkParked(logged(Effect.andThen(anyRunActive, cancelRunsWithoutHome())));
+
   const refused = (cause: { readonly message: string }) =>
     new FactoryStartRefusedError({ message: cause.message });
   const failed = (message: string) => (cause: unknown) => new FactoryStartError({ message, cause });
@@ -308,6 +375,8 @@ const make = Effect.gen(function* () {
                 failed("The factory thread is there, but its run did not start, so try again."),
               ),
             );
+          // It may have gone while it was launched, when there was no run to cancel yet.
+          yield* logged(cancelIfHomeIsGone(homeThreadId));
           return {
             homeThreadId,
             runId,
