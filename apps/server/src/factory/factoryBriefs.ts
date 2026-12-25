@@ -131,6 +131,7 @@ const PLANNER_RULES = `Rules:
 - Do not use a question tool and do not wait for answers. List open questions in the plan, each with the assumption you plan with.
 - The implementer sees only the task text and your plan, not this chat and not the attachments. Put everything it needs into the plan: file paths, names, decisions, and whatever matters from the attachments.
 - Do not start building, whatever is said in this chat. The implementer starts by itself once the user approves the plan.
+- The implementer always commits its work on the run's own branch, and nothing is pushed. Leave commits, branches and pushing out of the plan, even if your other instructions have rules about them.
 
 Your final message must be the complete plan and nothing else. No other message is passed on. Keep it below ${PLAN_MAX_CHARS.toLocaleString("en-US")} characters, and cover:
 1. Goal: what is different when this is done.
@@ -186,7 +187,7 @@ export const implementerBrief = (input: {
 - Run \`git status\` first. Files that are untracked before you start are not yours: do not change, delete or commit them.
 - Follow the plan, and the repository's own instruction files such as AGENTS.md or CLAUDE.md. Where a step of the plan does not work out, do the closest thing that reaches its goal and say so in your summary.
 - Run the checks that cover what you changed, as the plan and the repository name them. Fix what you broke.
-- Commit all of your work in sensible commits. You are asked to commit, even if the repository's instructions say to wait for that. Leave nothing of yours uncommitted, new files included.
+- Commit all of your work in sensible commits. You are asked to commit, even if the plan or your other instructions say to wait for that. Leave nothing of yours uncommitted, new files included.
 - Nobody answers questions in this thread. Decide small things yourself.
 
 Return as your result:
@@ -257,7 +258,7 @@ export const reviewerBrief = (input: {
 
 \`git diff ${input.base} ${input.head}\` shows all of it.`,
     `Rules:
-- Do not change, create or delete files in the worktree, and do not commit. Do not fix what you find. If a check you run leaves files behind, remove those files.
+- Do not change, create or delete files in the worktree, and do not commit. Do not fix what you find. If a check you run leaves files behind in the worktree, remove those files.
 - Check the diff against the task and the plan. Read the code around it, not only the changed lines.
 - Run the relevant checks when you can.
 - \`blocking\` is only for what must be fixed before this can be used: wrong behavior, a missing part of the task, something that worked before and now breaks, a security problem, a failing check that this work caused. Everything else is \`minor\`.
