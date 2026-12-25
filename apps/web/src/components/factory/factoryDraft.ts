@@ -3,7 +3,10 @@ import type { FactoryRole } from "@t3tools/contracts/factorySettings";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import * as Atom from "effect/reactivity/Atom";
 
+import { type ComposerThreadTarget, composerTargetKey } from "../../composerDraftStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { draftFanoutSelectionsAtom } from "../chat/chatViewSend";
+import { cancelHeldComposerSend } from "../chat/preparingComposerImages";
 
 export interface FactoryDraft {
   readonly on: boolean;
@@ -25,6 +28,13 @@ export function withRoleModel(
 ): FactoryDraft {
   const { [role]: _previous, ...models } = draft.models;
   return { ...draft, models: selection === null ? models : { ...models, [role]: selection } };
+}
+
+export function switchFactory(routeKey: string, target: ComposerThreadTarget, on: boolean) {
+  cancelHeldComposerSend(composerTargetKey(target));
+  // A run is one thread, so it takes the place of several models at once.
+  if (on) appAtomRegistry.set(draftFanoutSelectionsAtom(routeKey), null);
+  appAtomRegistry.update(factoryDraftAtom(routeKey), (current) => ({ ...current, on }));
 }
 
 export function carryFactoryDraft(fromRouteKey: string, toRouteKey: string) {

@@ -13,10 +13,10 @@ import { getAppModelOptionsForInstance } from "../../modelSelection";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { serverEnvironment } from "../../state/server";
-import { draftFanoutSelectionsAtom, resolveMultipleModelTargets } from "../chat/chatViewSend";
+import { resolveMultipleModelTargets } from "../chat/chatViewSend";
 import { cancelHeldComposerSend } from "../chat/preparingComposerImages";
 import { resolveDefaultModelSettingsPresentation } from "../settings/ProjectDefaultsSettings.logic";
-import { factoryDraftAtom, withRoleModel } from "./factoryDraft";
+import { factoryDraftAtom, switchFactory, withRoleModel } from "./factoryDraft";
 import { FACTORY_ROLE_COPY, FACTORY_ROLES } from "./factoryRoles";
 
 export interface FactoryRoleModel {
@@ -99,23 +99,17 @@ export function useFactoryComposer(input: {
     ? gt`Factory needs Workflows, which is off on this machine.`
     : project === null
       ? gt`Choose a project first.`
-      : !input.isGitProject
+      : !input.isGitProject && (input.worktreeChoices?.length ?? 0) < 2
         ? gt`Factory needs a project that is a Git repository.`
         : input.worktreeChoices?.some((choice) => choice.repositoryPath !== project.workspaceRoot)
           ? gt`Factory needs a project with a single Git repository.`
           : null;
   const blockedRole = roles.find((role) => role.problem !== null);
 
-  const cancelHeldSend = () => cancelHeldComposerSend(composerTargetKey(composerDraftTarget));
-  const setOn = (next: boolean) => {
-    cancelHeldSend();
-    // A run is one thread, so it takes the place of several models at once.
-    if (next) appAtomRegistry.set(draftFanoutSelectionsAtom(routeThreadKey), null);
-    appAtomRegistry.update(draftAtom, (current) => ({ ...current, on: next }));
-  };
+  const setOn = (next: boolean) => switchFactory(routeThreadKey, composerDraftTarget, next);
   /** Null goes back to the model from Settings or the project. */
   const setModel = (role: FactoryRole, selection: ModelSelection | null) => {
-    cancelHeldSend();
+    cancelHeldComposerSend(composerTargetKey(composerDraftTarget));
     appAtomRegistry.update(draftAtom, (current) => withRoleModel(current, role, selection));
   };
 
