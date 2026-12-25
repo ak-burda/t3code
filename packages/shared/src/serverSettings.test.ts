@@ -242,30 +242,25 @@ describe("serverSettings helpers", () => {
     });
   });
 
-  it("replaces text generation selection across providers without leaking stale options", () => {
-    const current = {
-      ...DEFAULT_SERVER_SETTINGS,
-      textGenerationModelSelection: createModelSelection(
-        ProviderInstanceId.make("codex"),
-        "gpt-5.4-mini",
-        [
-          { id: "reasoningEffort", value: "high" },
-          { id: "fastMode", value: true },
-        ],
-      ),
-    };
+  it("replaces a model selection across providers without leaking stale options", () => {
+    const saved = createModelSelection(ProviderInstanceId.make("codex"), "gpt-5.4-mini", [
+      { id: "reasoningEffort", value: "high" },
+      { id: "fastMode", value: true },
+    ]);
+    const next = { instanceId: ProviderInstanceId.make("opencode"), model: "openai/gpt-5" };
+    const updated = applyServerSettingsPatch(
+      {
+        ...DEFAULT_SERVER_SETTINGS,
+        textGenerationModelSelection: saved,
+        factoryPlannerModelSelection: saved,
+        factoryReviewerModelSelection: saved,
+      },
+      { textGenerationModelSelection: next, factoryPlannerModelSelection: next },
+    );
 
-    expect(
-      applyServerSettingsPatch(current, {
-        textGenerationModelSelection: {
-          instanceId: ProviderInstanceId.make("opencode"),
-          model: "openai/gpt-5",
-        },
-      }).textGenerationModelSelection,
-    ).toEqual({
-      instanceId: "opencode",
-      model: "openai/gpt-5",
-    });
+    expect(updated.textGenerationModelSelection).toEqual(next);
+    expect(updated.factoryPlannerModelSelection).toEqual(next);
+    expect(updated.factoryReviewerModelSelection).toEqual(saved);
   });
 
   it("falls back from a disabled source control writer provider without clearing its selection", () => {

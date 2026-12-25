@@ -215,16 +215,27 @@ it.live(
     // Neither provider was looked for yet, as right after the server started.
     const unchecked = { installed: false, status: "warning" } as const;
     const { layer, loads } = makeFixture({
-      settings: enabled,
+      settings: {
+        ...enabled,
+        factoryPlannerInstructions: "Keep it short.",
+        factoryImplementerModelSelection: claude,
+        factoryReviewerModelSelection: codex,
+        factoryReviewerInstructions: "Look for races.",
+      },
       providers: [provider("codex", unchecked), provider("claudeAgent", unchecked)],
     });
     return Effect.gen(function* () {
       const factory = yield* FactoryService.FactoryService;
       const threads = yield* ThreadManagement.ThreadManagementService;
+      const settings = yield* ServerSettings.ServerSettingsService;
       const input = startInput(yield* makeProject("repo", ["."]), { models: { reviewer: claude } });
       assert.equal(loads.count, 1);
 
       const first = yield* factory.start(input);
+      yield* settings.updateSettings({
+        factoryPlannerInstructions: "",
+        factoryImplementerModelSelection: null,
+      });
       assert.deepStrictEqual(yield* factory.start(input), first);
 
       const home = yield* threads.getThreadProjection(input.homeThreadId);
@@ -242,9 +253,9 @@ it.live(
               task: "Add dark mode",
               runtimeMode: "full-access",
               roles: {
-                planner: { model: codex, instructions: "" },
-                implementer: { model: codex, instructions: "" },
-                reviewer: { model: claude, instructions: "" },
+                planner: { model: codex, instructions: "Keep it short." },
+                implementer: { model: claude, instructions: "" },
+                reviewer: { model: claude, instructions: "Look for races." },
               },
             },
           },
@@ -252,7 +263,7 @@ it.live(
       });
       assert.equal(home.runs.length, 1);
       assert.deepStrictEqual(home.runs[0]!.modelSelection, codex);
-      assert.equal(home.runs[0]!.instructions, plannerInstructions(""));
+      assert.equal(home.runs[0]!.instructions, plannerInstructions("Keep it short."));
       assert.equal(home.thread.workflowRun, undefined);
 
       // Started by name on an ordinary thread, it does not begin.

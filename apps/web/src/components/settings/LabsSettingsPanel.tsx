@@ -18,6 +18,7 @@ import {
   useClientSettingsHydrationStatus,
 } from "~/hooks/useSettings";
 import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
+import { FactorySettingsSection } from "../factory/FactorySettingsSection";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button } from "../ui/button";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
@@ -54,6 +55,7 @@ export function LabsSettingsPanel() {
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
         <WorkflowsRow />
         <WorkflowSkippedRunsRow />
+        <FactorySettingsSection />
         <BackgroundCompactionRow />
         <FastWorktreeCheckoutRow />
         <DeleteOldToolCallsRow />

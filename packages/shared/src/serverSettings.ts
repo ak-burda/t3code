@@ -1,5 +1,6 @@
 import type { McpServerName, McpServerProjectOverride } from "@t3tools/contracts/agentTools";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FACTORY_MODEL_SELECTION_KEYS } from "@t3tools/contracts/factorySettings";
 import {
   DEFAULT_MODEL_BY_PROVIDER,
   DEFAULT_TEXT_GENERATION_MODEL,
@@ -747,6 +748,11 @@ export function applyServerSettingsPatch(
     ...(patch.reviewGuideModelSelection !== undefined
       ? { reviewGuideModelSelection: patch.reviewGuideModelSelection }
       : {}),
+    ...Object.fromEntries(
+      FACTORY_MODEL_SELECTION_KEYS.flatMap((key) =>
+        patch[key] === undefined ? [] : [[key, patch[key]]],
+      ),
+    ),
     ...(automaticGitFetchInterval !== undefined ? { automaticGitFetchInterval } : {}),
     ...(providerHealthRefreshInterval !== undefined ? { providerHealthRefreshInterval } : {}),
   };

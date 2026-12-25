@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 
 import { DEFAULT_READ_ALOUD_SETTINGS } from "./readAloud.ts";
 import { type CommandId, ProjectId } from "./baseSchemas.ts";
+import { FACTORY_ROLE_INSTRUCTIONS_MAX_CHARS } from "./factorySettings.ts";
 import {
   ProviderDriverKind,
   ProviderInstanceEnvironment,
@@ -250,6 +251,21 @@ it("validates remote device hosts and rejects ambiguous host ids", () => {
     decodeDeviceHostSettings({ deviceHosts: [{ ...host, target: "-oProxyCommand=bad" }] }),
   ).toThrow();
   expect(() => decodeDeviceHostSettings({ deviceHosts: [{ ...host, port: 0 }] })).toThrow();
+});
+
+it("reads factory settings a run can start with, whatever the settings file holds", () => {
+  const model = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" };
+  const settings = decodeServerSettings({
+    factoryPlannerModelSelection: "gpt-5.5",
+    factoryPlannerInstructions: "x".repeat(FACTORY_ROLE_INSTRUCTIONS_MAX_CHARS + 1),
+    factoryImplementerInstructions: null,
+    factoryReviewerModelSelection: model,
+  });
+  expect(settings).toEqual({
+    ...DEFAULT_SERVER_SETTINGS,
+    factoryPlannerInstructions: "x".repeat(FACTORY_ROLE_INSTRUCTIONS_MAX_CHARS),
+    factoryReviewerModelSelection: model,
+  });
 });
 
 describe("ServerSettings project overrides across versions", () => {

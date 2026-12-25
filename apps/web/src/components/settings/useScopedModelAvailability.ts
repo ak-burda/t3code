@@ -1,3 +1,4 @@
+import { isFactoryModelSelectionKey } from "@t3tools/contracts/factorySettings";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
@@ -47,7 +48,10 @@ function lacksModel(
   },
   clientSettings: ClientSettings,
 ): boolean {
-  const textGeneration = key !== "defaultModelSelection" && key !== "fallbackModelSelection";
+  const textGeneration =
+    key !== "defaultModelSelection" &&
+    key !== "fallbackModelSelection" &&
+    !isFactoryModelSelectionKey(key);
   if (textGeneration) {
     const shownGenerator = textGeneratorForSelection(source.settings, instanceId);
     const generator = textGeneratorForSelection(settings, instanceId);

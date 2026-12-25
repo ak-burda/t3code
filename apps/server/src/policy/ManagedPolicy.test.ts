@@ -464,7 +464,7 @@ it.layer(layerPolicy)("ManagedPolicy.load", (it) => {
     }),
   );
 
-  it.effect("clears disallowed speech cleanup model selections under allowedDrivers", () =>
+  it.effect("clears disallowed cleanup and factory model selections under allowedDrivers", () =>
     Effect.gen(function* () {
       const policy = yield* loadFrom(
         JSON.stringify({
@@ -474,15 +474,19 @@ it.layer(layerPolicy)("ManagedPolicy.load", (it) => {
         }),
       );
       const allowed = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4-mini" };
-      assert.isNull(
-        policy.providers.applyLimits({
-          ...DEFAULT_SERVER_SETTINGS,
-          speechPostProcessingModelSelection: {
-            instanceId: ProviderInstanceId.make("claudeAgent"),
-            model: "claude-haiku-4-5",
-          },
-        }).speechPostProcessingModelSelection,
-      );
+      const disallowed = {
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        model: "claude-haiku-4-5",
+      };
+      const limited = policy.providers.applyLimits({
+        ...DEFAULT_SERVER_SETTINGS,
+        speechPostProcessingModelSelection: disallowed,
+        factoryPlannerModelSelection: allowed,
+        factoryReviewerModelSelection: disallowed,
+      });
+      assert.isNull(limited.speechPostProcessingModelSelection);
+      assert.deepEqual(limited.factoryPlannerModelSelection, allowed);
+      assert.isNull(limited.factoryReviewerModelSelection);
       assert.deepEqual(
         policy.providers.applyLimits({
           ...DEFAULT_SERVER_SETTINGS,

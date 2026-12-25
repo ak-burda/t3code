@@ -34,6 +34,7 @@
     "./environmentConnectHttp": "./src/environmentConnectHttp.ts",
     "./environmentHttp": "./src/environmentHttp.ts",
     "./factory": "./src/factory.ts",
+    "./factorySettings": "./src/factorySettings.ts",
     "./filesystem": "./src/filesystem.ts",
     "./git": "./src/git.ts",
     "./guestShare": "./src/guestShare.ts",

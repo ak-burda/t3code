@@ -661,6 +661,17 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("workflow history retention delete old skipped runs webhook")],
   },
   {
+    id: "factory",
+    title: msg("Factory"),
+    to: "/settings/labs",
+    // Shown only while workflows are on, too.
+    targetId: "workflows-beta",
+    scope: "environment-defaults",
+    searchTerms: [
+      msg("beta workflow planner implementer code reviewer role model effort extra instructions"),
+    ],
+  },
+  {
     id: "background-compaction-beta",
     title: msg("Background compaction"),
     to: "/settings/labs",

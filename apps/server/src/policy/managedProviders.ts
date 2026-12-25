@@ -1,3 +1,4 @@
+import { FACTORY_MODEL_SELECTION_KEYS } from "@t3tools/contracts/factorySettings";
 import type {
   ManagedProviderInstance,
   ManagedProviderLimits,
@@ -409,7 +410,8 @@ export function makeManagedProviders(
         providerInstances[instanceId] = overlayInstance(instance, rule, variableKey);
       }
     }
-    // A cleared selection falls back to the text generation model, which is resolved afterwards.
+    // A cleared selection falls back to the text generation model, which is resolved afterwards,
+    // and a factory role's to the project's default model.
     const result: ServerSettings = {
       ...settings,
       providerInstances: providerInstances as ServerSettings["providerInstances"],
@@ -430,6 +432,11 @@ export function makeManagedProviders(
       )
         ? settings.speechPostProcessingModelSelection
         : null,
+      ...Object.fromEntries(
+        FACTORY_MODEL_SELECTION_KEYS.flatMap((key) =>
+          allowedSelection(settings, settings[key]) ? [] : [[key, null]],
+        ),
+      ),
     };
     cache.set(settings, result);
     return result;

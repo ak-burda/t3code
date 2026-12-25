@@ -13,6 +13,7 @@ import {
 } from "./baseSchemas.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
 import { OrchestrationMessageContext } from "./composerContext.ts";
+import { FACTORY_ROLE_INSTRUCTIONS_MAX_CHARS } from "./factorySettings.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import { OrchestrationV2CreationSource, ThreadGroup } from "./orchestrationV2.ts";
 import { RuntimeMode } from "./providerPolicy.ts";
@@ -42,14 +43,11 @@ export const isRoleThreadOfFactoryHome = (
   thread.worktreePath === home.worktreePath &&
   thread.workflowRun?.workflow === FACTORY_WORKFLOW_NAME;
 
-// Together these keep the longest message to a role below what a provider turn accepts.
+// With `FACTORY_ROLE_INSTRUCTIONS_MAX_CHARS`, these keep the longest message to a role below what a
+// provider turn accepts.
 export const FACTORY_TASK_MAX_CHARS = 30_000;
-export const FACTORY_ROLE_INSTRUCTIONS_MAX_CHARS = 8_000;
 export const FACTORY_FINDINGS_MAX = 20;
 const RESULT_TEXT_MAX_CHARS = 4_000;
-
-export const FactoryRole = Schema.Literals(["planner", "implementer", "reviewer"]);
-export type FactoryRole = typeof FactoryRole.Type;
 
 export const FactoryRoleSettings = Schema.Struct({
   model: ModelSelection,
@@ -100,7 +98,10 @@ export const FactoryStartInput = Schema.Struct({
     context: Schema.optional(OrchestrationMessageContext),
     attachments: Schema.Array(ChatAttachment),
   }),
-  /** Models for this run only. A role left out gets the project's model for new threads. */
+  /**
+   * Models for this run only. A role left out gets the one from its setting, or else the project's
+   * model for new threads.
+   */
   models: Schema.Struct({
     planner: Schema.optional(ModelSelection),
     implementer: Schema.optional(ModelSelection),

@@ -4,7 +4,6 @@ import {
   FACTORY_TASK_MAX_CHARS,
   FACTORY_WORKFLOW_NAME,
   FACTORY_WORKFLOW_VERSION,
-  type FactoryRole,
   type FactoryRoleSettings,
   type FactoryRunPayload,
   FactoryStartError,
@@ -13,6 +12,7 @@ import {
   type FactoryStartResult,
   isFactoryHomeThreadId,
 } from "@t3tools/contracts/factory";
+import { FACTORY_ROLE_SETTING_KEYS, type FactoryRole } from "@t3tools/contracts/factorySettings";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts/server";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -121,13 +121,14 @@ const make = Effect.gen(function* () {
       role: FactoryRole,
       picked: ModelSelection | undefined,
     ) {
-      const model = picked ?? selection ?? launched;
+      const keys = FACTORY_ROLE_SETTING_KEYS[role];
+      const model = picked ?? current[keys.model] ?? selection ?? launched;
       if (model === undefined) {
         return yield* new FactoryStartRefusedError({
           message: `This project has no default model for new threads, so pick a model for the ${role}.`,
         });
       }
-      return { model, instructions: "" } satisfies FactoryRoleSettings;
+      return { model, instructions: current[keys.instructions] } satisfies FactoryRoleSettings;
     });
     return {
       planner: yield* roleSettings("planner", launched ?? input.models.planner),
