@@ -12,6 +12,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -27,6 +28,7 @@ import WorkflowOpenedRunReceiptsMigration from "../persistence/Migrations/122_Wo
 import WorkflowRunTagIndexMigration from "../persistence/Migrations/123_WorkflowRunTagIndex.ts";
 import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/131_WorkflowRunResultPreviews.ts";
 import WorkflowStepMessageMigration from "../persistence/Migrations/182_WorkflowStepMessage.ts";
+import { wait, workflow, type WorkflowDefinition } from "./workflow.ts";
 import { type AgentResult, WorkflowAgents } from "./WorkflowAgents.ts";
 import * as WorkflowEngine from "./WorkflowEngine.ts";
 import * as WorkflowRuntime from "./WorkflowRuntime.ts";
@@ -43,6 +45,15 @@ workflow("greet", { version: 1, payload: Schema.Struct({}), returns: Schema.Stri
   Effect.succeed(${JSON.stringify(says)}),
 );
 `;
+/** Ships with the server, and waits to be let go. */
+const shipped = workflow(
+  "shipped",
+  { version: 1, payload: Schema.Struct({}), returns: Schema.String },
+  () =>
+    Effect.map(wait("go", { returns: Schema.String }), (said) =>
+      Option.getOrElse(said, () => "nobody"),
+    ),
+);
 
 const makeInMemoryAgents = () => {
   const turns = new Map<string, Deferred.Deferred<AgentResult>>();
@@ -107,6 +118,8 @@ const setup = Effect.fn("setup")(function* (
     readonly wrap?: (fileSystem: FileSystem.FileSystem) => FileSystem.FileSystem;
     readonly agents?: WorkflowAgents["Service"];
     readonly store?: typeof WorkflowStore.layer;
+    readonly where?: string;
+    readonly builtIn?: Effect.Effect<ReadonlyArray<WorkflowDefinition>>;
   } = {},
 ) {
   const { fileSystem, path, home, directory, at } = yield* makeFolder();
@@ -133,8 +146,9 @@ const setup = Effect.fn("setup")(function* (
         Layer.provide(NodeCrypto.layer),
       ),
     ),
-    directory,
+    options.where === undefined ? directory : at(options.where),
     Effect.succeed(true),
+    options.builtIn,
   ).pipe(
     Effect.provideService(
       FileSystem.FileSystem,
@@ -771,4 +785,110 @@ it.effect(
         assert.equal(freed.result, "go on");
       }).pipe(Effect.scoped, Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))));
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a built-in workflow runs wherever the definition files are looked for", () =>
+  Effect.gen(function* () {
+    // An empty folder, one file that is there or not, and a folder that cannot be made or read.
+    for (const where of ["empty", "hold.ts", "gone.ts", "hold.ts/folder"]) {
+      const { runtime } = yield* setup({ where, builtIn: Effect.succeed([shipped]) });
+      yield* Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const definitions = yield* WorkflowRuntime.WorkflowDefinitions;
+        const { runId } = yield* workflows.start("shipped", {}, { idempotencyKey: "s" });
+        yield* workflows.signal({ runId, wait: "go" }, where, { id: "s1" });
+        const done = yield* workflows.waitFor(runId, (run) => run.status === "completed");
+        assert.equal(done.result, where);
+        assert.deepStrictEqual(
+          (yield* definitions.read).files.map((file) => file.workflows),
+          where === "hold.ts" ? [["hold@1"]] : [],
+        );
+      }).pipe(
+        Effect.provide(runtime),
+        Effect.scoped,
+        Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))),
+      );
+    }
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a file that defines a built-in's version is held back, and the built-in runs", () =>
+  Effect.gen(function* () {
+    const { fileSystem, at, runtime } = yield* setup({ builtIn: Effect.succeed([shipped]) });
+    const mine = greet("mine").replace('"greet"', '"shipped"');
+    yield* fileSystem.writeFileString(at("mine.ts"), mine);
+    yield* Effect.gen(function* () {
+      const workflows = yield* Workflows.Workflows;
+      const definitions = yield* WorkflowRuntime.WorkflowDefinitions;
+      const { runId } = yield* workflows.start("shipped", {}, { idempotencyKey: "s" });
+      yield* workflows.waitFor(runId, (run) => run.status === "waiting");
+      const read = yield* definitions.read;
+      assert.deepStrictEqual(
+        read.files.map((file) => [file.name, file.workflows, file.problems.length]),
+        [
+          ["hold.ts", ["hold@1"], 0],
+          ["mine.ts", [], 1],
+        ],
+      );
+      assert.include(read.problem ?? "", "mine.ts: shipped@1 ships with T3 Code");
+      const copied = yield* definitions.save("copy.ts", mine);
+      assert.isFalse(copied.changed);
+      assert.include(copied.problems[0]?.message ?? "", "shipped@1 ships with T3 Code");
+
+      // Another version is the user's own, and the built-in's waiting run is no file's concern.
+      assert.deepStrictEqual(
+        yield* definitions.save("mine.ts", mine.replace("version: 1", "version: 2")),
+        { changed: true, problems: [] },
+      );
+      assert.deepStrictEqual(yield* definitions.save("greet.ts", greet("hello")), {
+        changed: true,
+        problems: [],
+      });
+      yield* workflows.signal({ runId, wait: "go" }, "go on", { id: "s1" });
+      const done = yield* workflows.waitFor(runId, (run) => run.status === "completed");
+      assert.equal(done.result, "go on");
+    }).pipe(
+      Effect.provide(runtime),
+      Effect.scoped,
+      Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a file the engine cannot start with leaves the built-ins up and can be taken away", () =>
+  Effect.gen(function* () {
+    const { fileSystem, at, runtime } = yield* setup({ builtIn: Effect.succeed([shipped]) });
+    const held = yield* Effect.gen(function* () {
+      const workflows = yield* Workflows.Workflows;
+      const run = yield* workflows.start("hold", {}, { idempotencyKey: "h" });
+      yield* workflows.waitFor(run.runId, (row) => row.status === "waiting");
+      return run;
+    }).pipe(
+      Effect.provide(runtime),
+      Effect.scoped,
+      Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))),
+    );
+    // Passes for a workflow when it loads, and has no schema for the engine to read.
+    yield* fileSystem.writeFileString(
+      at("bad.ts"),
+      'export default { name: "bad", version: 1, body: () => Effect.void, triggers: [], resumeAfter: [], asks: {} };\n',
+    );
+    // The server starts again with that file there, so no engine has run before it.
+    yield* Effect.gen(function* () {
+      const workflows = yield* Workflows.Workflows;
+      const definitions = yield* WorkflowRuntime.WorkflowDefinitions;
+      assert.include((yield* definitions.read).problem ?? "", "engine did not start");
+      const { runId } = yield* workflows.start("shipped", {}, { idempotencyKey: "s" });
+      yield* workflows.waitFor(runId, (run) => run.status === "waiting");
+      // The run of a file that is not up yet does not keep the file at fault in place.
+      assert.deepStrictEqual(yield* definitions.remove("bad.ts"), { changed: true, problems: [] });
+      yield* workflows.signal({ runId: held.runId, wait: "go" }, "go on", { id: "s1" });
+      const freed = yield* workflows.waitFor(held.runId, (run) => run.status === "completed");
+      assert.equal(freed.result, "go on");
+    }).pipe(
+      Effect.provide(runtime),
+      Effect.scoped,
+      Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

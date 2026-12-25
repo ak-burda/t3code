@@ -332,7 +332,8 @@ const definitionProblems = (
 /**
  * `engine` gives the layer that runs a set of definitions. It is asked for only once there is
  * something to run or `kept` says there are runs to read, since the engine's modules are not worth
- * loading for nothing. `where` is the folder of definition files, or one file.
+ * loading for nothing. `where` is the folder of definition files, or one file. `builtIn` gives the
+ * definitions that ship with the server: they run whatever the files hold.
  */
 export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   engine: Effect.Effect<
@@ -340,6 +341,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   >,
   where: string,
   kept: Effect.Effect<boolean>,
+  builtIn: Effect.Effect<ReadonlyArray<WorkflowDefinition>> = Effect.succeed([]),
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -349,6 +351,8 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   yield* Effect.ignore(fileSystem.makeDirectory(directory, { recursive: true }));
   const outer = yield* Scope.Scope;
   const services = yield* Effect.context<R | Path.Path>();
+  const shipped = yield* builtIn;
+  const shippedTags = new Set(shipped.map(engineTag));
 
   // One reload at a time, and callers during one wait for the engine that comes out of it.
   const lock = yield* Semaphore.make(1);
@@ -378,7 +382,8 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   /** Code files in the folder that are not loaded because of their name. */
   let misnamed: ReadonlyArray<WorkflowDefinitionProblem> = [];
   let retrying = false;
-  let unstarted = false;
+  // Built-ins need an engine even when no file defines anything.
+  let unstarted = shipped.length > 0;
   const state = yield* SubscriptionRef.make<{ revision: number; problem: string | null }>({
     revision: 0,
     problem: null,
@@ -427,10 +432,11 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   });
 
   const boot = Effect.fn("WorkflowRuntime.boot")(
-    function* (definitions: ReadonlyArray<WorkflowDefinition>) {
+    function* (fromFiles: ReadonlyArray<WorkflowDefinition>) {
+      const definitions = [...shipped, ...fromFiles];
       const next = Deferred.makeUnsafe<Workflows.Workflows["Service"]>();
       ready = next;
-      const previous = running;
+      const previous = running.length === 0 ? shipped : running;
       if (engineScope !== undefined) yield* Scope.close(engineScope, Exit.void);
       engineScope = undefined;
       running = [];
@@ -465,12 +471,18 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     Effect.uninterruptible,
   );
 
-  // With no engine up no run can move, so the runs last seen still need their versions.
+  // With no engine up no run can move, so the runs last seen still need their versions. The same
+  // goes for the files' runs while only built-ins are up, whose own runs no file has to define.
   let lastUnfinished: Effect.Success<Workflows.Workflows["Service"]["unfinished"]> = [];
   const unfinished = Effect.suspend(() =>
-    running.length === 0
+    running.length <= shipped.length
       ? Effect.succeed(lastUnfinished)
       : Effect.flatMap(Deferred.await(ready), (service) => service.unfinished).pipe(
+          Effect.map((runs) =>
+            runs.filter(
+              (run) => !shippedTags.has(engineTag({ name: run.workflow, version: run.version })),
+            ),
+          ),
           Effect.tap((runs) =>
             Effect.sync(() => {
               lastUnfinished = runs;
@@ -489,6 +501,11 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     const helpers = [...imports].toSorted();
     if (definitions._tag === "Failure") {
       return { problem: loadProblem(definitions.failure, from, name), helpers } as const;
+    }
+    const reserved = definitions.success.map(engineTag).find((tag) => shippedTags.has(tag));
+    if (reserved !== undefined) {
+      const message = `${reserved} ships with T3 Code, so a file cannot define it. Give your workflow another name or version.`;
+      return { problem: { message, file: name }, helpers } as const;
     }
     // Alone and with no runs to keep, a file can only be wrong by defining a version twice.
     const twice = definitionProblems([{ name, definitions: definitions.success }], [])[0];
@@ -558,7 +575,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       changed = true;
     }
     // Asked again while something stands between files: the runs that held a version may be over.
-    if (!changed && between.length === 0 && held.size === 0) {
+    if (!changed && between.length === 0 && held.size === 0 && !unstarted) {
       if (renamed) yield* report;
       return true;
     }
@@ -638,7 +655,10 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
 
   yield* lock.withPermits(1)(reload());
   // No file defines anything yet, though runs kept from before may still be read.
-  if (!(yield* Deferred.isDone(ready))) yield* boot([]);
+  if (!(yield* Deferred.isDone(ready))) {
+    const failed = yield* boot([]);
+    unstarted &&= failed !== null;
+  }
 
   // The folder, not a file: an editor that saves by renaming replaces the file it was watching.
   // Its subfolders too, where shared helpers live, so a helper edit alone reaches the rescan.
