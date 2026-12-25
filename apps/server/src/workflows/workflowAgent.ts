@@ -51,6 +51,11 @@ export interface AgentOptions<A, I> extends AgentLaunch {
   readonly environment?: string;
   readonly thread?: AgentThread;
   /**
+   * The id of a turn already started on `thread`, for a built-in workflow whose caller sent the
+   * first message. The step waits for it and sends `brief` only if it has to try again.
+   */
+  readonly startedTurn?: string;
+  /**
    * The issue this job is about. Its thread shows the issue, and the issue's page lists the
    * thread. Only for a thread on this server, not one in a linked `environment`.
    */
@@ -77,6 +82,7 @@ const AGENT_OPTIONS = [
   "project",
   "environment",
   "thread",
+  "startedTurn",
   "issue",
   "timeout",
   "quiet",
@@ -214,6 +220,12 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
         ),
       );
     }
+  } else if (options.startedTurn !== undefined) {
+    return yield* Effect.die(
+      new Error(
+        `agent("${name}") waits for \`startedTurn\`, which runs on a \`thread\`. Add \`thread\`.`,
+      ),
+    );
   }
   const run = yield* claim(name);
   const agents = yield* WorkflowAgents;
@@ -286,6 +298,11 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
               Effect.succeed<AgentTurn>({ threadId: "", turnId: "", failed: text(error) }),
             ),
       );
+  const adopt = (thread: AgentThread, turnId: string) =>
+    run.store.stepThread(run.runId, name, thread.threadId, thread.environment ?? null, turnId).pipe(
+      Effect.andThen(Clock.currentTimeMillis),
+      Effect.map((startedAt): AgentTurn => ({ ...thread, turnId, startedAt })),
+    );
   /**
    * The turn's result. The engine watches the turn outside the run and wakes the run once it
    * ends, so an engine that stops while an agent works is not held up by it.
@@ -376,10 +393,16 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
       name,
       `agent/${name}/${round}/start`,
       AgentTurn,
-      Effect.andThen(
-        run.store.stepStarted(run.runId, name, "agent", agentMessageId(keyOf(`${round}`))),
-        start(`${round}`, options.brief, options.thread),
-      ),
+      round === 0 && options.thread !== undefined && options.startedTurn !== undefined
+        ? Effect.andThen(
+            // No message id: the message that started this turn is not the step's.
+            run.store.stepStarted(run.runId, name, "agent"),
+            adopt(options.thread, options.startedTurn),
+          )
+        : Effect.andThen(
+            run.store.stepStarted(run.runId, name, "agent", agentMessageId(keyOf(`${round}`))),
+            start(`${round}`, options.brief, options.thread),
+          ),
     );
     // Counted from the step's first turn, so corrections do not buy more time.
     const startedAt = turn.startedAt;

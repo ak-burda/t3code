@@ -1747,6 +1747,128 @@ it.effect(
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+/** Its first agent step is a turn someone else already started on the thread `home`. */
+const adopter = workflow(
+  "adopter",
+  {
+    version: 1,
+    payload: Schema.Struct({ turn: Schema.String, thread: Schema.optional(Schema.String) }),
+    returns: Schema.String,
+  },
+  (payload) =>
+    Effect.map(
+      agent("plan", {
+        brief: "Plan it.",
+        startedTurn: payload.turn,
+        ...(payload.thread === undefined ? {} : { thread: { threadId: payload.thread } }),
+      }),
+      (planned) => `${planned.value} in ${planned.thread.threadId}`,
+    ),
+);
+
+it.effect("an agent step takes over a turn that already started, and sends nothing", () =>
+  Effect.gen(function* () {
+    const sent: Array<string> = [];
+    const { boot, agents } = yield* harness(undefined, ({ service }) => ({
+      ...service,
+      start: (input) =>
+        Effect.andThen(
+          Effect.sync(() => sent.push(input.key)),
+          service.start(input),
+        ),
+    }));
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const running = yield* workflows.start(
+          "adopter",
+          { turn: "home/running", thread: "home" },
+          { idempotencyKey: "running" },
+        );
+        yield* workflows.waitFor(running.runId, (run) => run.detail === "agent plan");
+        assert.deepStrictEqual(sent, []);
+        // A person watching the run can open the thread while the turn still runs.
+        assert.deepStrictEqual(
+          (yield* workflows.get(running.runId)).steps.map((step) => [
+            step.name,
+            step.status,
+            step.threadId,
+          ]),
+          [["plan", "running", "home"]],
+        );
+        yield* agents.end("home", "running", { reply: "the plan" });
+        const done = yield* workflows.waitFor(running.runId, status("completed", "paused"));
+        assert.equal(done.result, "the plan in home");
+
+        // The turn may be over before its run gets to the step.
+        yield* agents.end("home", "over", { reply: "a short plan" });
+        const over = yield* workflows.start(
+          "adopter",
+          { turn: "home/over", thread: "home" },
+          { idempotencyKey: "over" },
+        );
+        const read = yield* workflows.waitFor(over.runId, status("completed", "paused"));
+        assert.equal(read.result, "a short plan in home");
+
+        const lone = yield* workflows.start(
+          "adopter",
+          { turn: "home/lone" },
+          { idempotencyKey: "lone" },
+        );
+        const refused = yield* workflows.waitFor(lone.runId, status("completed", "paused"));
+        assert.include(refused.detail ?? "", "Add `thread`");
+        assert.deepStrictEqual(sent, []);
+      }),
+      [adopter],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a taken over turn is waited for across a restart, and its retry sends the brief", () =>
+  Effect.gen(function* () {
+    const sent: Array<Started> = [];
+    const { boot, agents } = yield* harness(undefined, ({ service }) => ({
+      ...service,
+      start: (input) =>
+        Effect.andThen(
+          Effect.sync(() => sent.push(input)),
+          service.start(input),
+        ),
+    }));
+    const runId = yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const run = yield* workflows.start(
+          "adopter",
+          { turn: "home/first", thread: "home" },
+          { idempotencyKey: "restarted" },
+        );
+        yield* workflows.waitFor(run.runId, (current) => current.detail === "agent plan");
+        assert.deepStrictEqual(sent, []);
+        return run.runId;
+      }),
+      [adopter],
+    );
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        yield* agents.end("home", "first", { ending: "failed", detail: "failed" });
+        yield* agents.started(runId, "plan/1");
+        yield* agents.end(runId, "plan/1", { reply: "the plan" });
+        const done = yield* workflows.waitFor(runId, status("completed", "paused"));
+        assert.equal(done.result, "the plan in home");
+      }),
+      [adopter],
+    );
+    assert.deepStrictEqual(
+      sent.map(({ key, thread, prompt }) => [key, thread, prompt]),
+      [[`${runId}/plan/1`, "home", "Plan it."]],
+    );
+    // The dead turn was stopped before the retry, by its own id.
+    assert.deepStrictEqual(agents.interrupted, [{ threadId: "home", turnId: "home/first" }]);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect(
   "a step that dies, or whose result cannot be stored, pauses its run like any failure",
   () =>
