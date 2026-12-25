@@ -199,13 +199,26 @@ See [macOS DMG prerequisites](./00_development.md#macos-dmg-prerequisites) for t
 
    The DMG is `release/T3-Code-<version>-arm64.dmg`. The version comes from upstream, so a second build of the same version overwrites the first. Keep a copy of the DMG that is installed now.
 
-2. Quit the installed app. If the [background service](../user/background-service.md) runs on this Mac, remove it with `t3 service uninstall` and add it again after the update with `t3 service install`. Agents inside T3 Code stop with it, so an agent that runs there has to leave this step and the next two to the person. This must print nothing:
+2. Optional: try the build before you install it. Copy the app from the DMG to an empty folder and start it with its own home folder:
+
+   ```sh
+   try=<empty folder>   # holds the app copied from the DMG
+   mkdir -p "$try/home"
+   env -i HOME="$try/home" CFFIXED_USER_HOME="$try/home" T3CODE_HOME="$try/home/t3" \
+     T3CODE_PORT=13990 T3CODE_DISABLE_AUTO_UPDATE=true \
+     USER="$USER" SHELL=/bin/zsh TMPDIR="$TMPDIR" PATH="$PATH" \
+     "$try/T3 Code (Beta).app/Contents/MacOS/T3 Code (Beta)" --use-mock-keychain
+   ```
+
+   `T3CODE_HOME` alone is not enough. A packaged app keeps its window profile in `~/Library/Application Support/t3code-v2` whatever `T3CODE_HOME` says, and so shares it with the installed app. Provider logins live in the real home folder, so the test app does not find them: set `HOME` and `CFFIXED_USER_HOME` to the real one in the environment of a provider instance.
+
+3. Quit the installed app. If the [background service](../user/background-service.md) runs on this Mac, remove it with `t3 service uninstall` and add it again after the update with `t3 service install`. Agents inside T3 Code stop with it, so an agent that runs there has to leave this step and the next two to the person. This must print nothing:
 
    ```sh
    lsof ~/.t3/userdata/statev2.sqlite
    ```
 
-3. Back up the data:
+4. Back up the data:
 
    ```sh
    cp -R ~/.t3/userdata ~/.t3/userdata-backup-$(date +%Y-%m-%d-%H%M)
@@ -213,6 +226,6 @@ See [macOS DMG prerequisites](./00_development.md#macos-dmg-prerequisites) for t
 
    An older app refuses a database that a newer one has upgraded. The backup together with the old DMG is the only way back.
 
-4. Open the DMG and drag the app to Applications.
+5. Open the DMG and drag **T3 Code (Beta)** to Applications. The build has no developer signature, so macOS may ask once whether the app can use the keychain entry of the official one.
 
 A build made this way has no update feed, so it does not replace itself with an official release. The app must not contain `Contents/Resources/app-update.yml`. The fork and the official app share their name, app id, and `~/.t3/userdata`: installing an official release by hand replaces the fork, and Factory with it.
