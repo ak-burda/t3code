@@ -4,7 +4,6 @@ import {
   FACTORY_PHASES,
   type FactoryPhase,
   factoryRoleAtWork,
-  type FactoryRunQuestion,
   type FactoryRunState,
   factoryRunState,
   factoryThreadSignal,
@@ -32,6 +31,9 @@ import { serverEnvironment } from "../../state/server";
 import { ComposerBanner, type ComposerBannerVariant } from "../chat/ComposerBanner";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { FactoryAnsweredElsewhere, FactoryQuestion } from "./FactoryQuestion";
+import { FactoryCancel, FactoryResume, FactoryRetryTime } from "./FactoryRunControls";
+import { keepFocusInCard } from "./keepFocusInCard";
 
 /** A home thread is launched first and its run started right after. */
 const START_WINDOW_MS = 60_000;
@@ -118,12 +120,14 @@ export function FactoryRunCard({
   readonly onOpenThread: OpenThread;
 }) {
   const gt = useGT();
-  const [expanded, setExpanded] = useState(false);
+  // One at a time, so that a short window keeps its composer.
+  const [open, setOpen] = useState<"details" | "question" | null>(null);
   const [closedCards, setClosedCards] = useAtom(closedCardsAtom);
   const state = useFactoryRun(threadRef);
   if (state === null) return null;
   const { environmentId, threadId } = threadRef;
-  const { runId, stage, waitingRole, reason, startedAt } = state;
+  const { runId, stage, waitingRole, reason, startedAt, question, lastAnswer } = state;
+  const expanded = open === "details";
   // With Workflows off nobody can say whether the run has ended, so its card can be closed too.
   const closable = state.endedAt !== null || stage === "off";
   const cardKey = JSON.stringify([environmentId, threadId, stage]);
@@ -131,7 +135,7 @@ export function FactoryRunCard({
   const openThread = (id: ThreadId) => onOpenThread(id, environmentId);
   const waitsElsewhere = waitingRole !== null && waitingRole.threadId !== threadId;
   return (
-    <section aria-label={gt`Factory run`} className="mb-2">
+    <section aria-label={gt`Factory run`} tabIndex={-1} className="mb-2 outline-none">
       <ComposerBanner.Root detached density="comfortable" variant={TONE_VARIANT[state.tone]}>
         <ComposerBanner.Row layout="wrap-actions">
           <ComposerBanner.Icon className="h-(--composer-banner-icon-column) self-start">
@@ -168,7 +172,7 @@ export function FactoryRunCard({
                     ? gt`Hide details of the Factory run`
                     : gt`Show details of the Factory run`
                 }
-                onClick={() => setExpanded(!expanded)}
+                onClick={() => setOpen(expanded ? null : "details")}
               >
                 <ChevronDownIcon className={cn(!expanded && "rotate-180")} />
               </Button>
@@ -184,14 +188,39 @@ export function FactoryRunCard({
         {reason === null ? null : (
           <ComposerBanner.Body className="pe-2 pb-1 wrap-anywhere text-muted-foreground">
             {reason}
-            {state.resumesAt === null ? null : <> {gt`It tries again by itself.`}</>}
+            {state.resumesAt === null ? null : (
+              <>
+                {" "}
+                <FactoryRetryTime resumesAt={state.resumesAt} />
+              </>
+            )}
           </ComposerBanner.Body>
         )}
-        {state.question === null ? null : (
-          <RunQuestion environmentId={environmentId} question={state.question} />
-        )}
+        {state.resumable && runId !== null ? (
+          <ComposerBanner.Body
+            ref={keepFocusInCard}
+            className="flex flex-wrap items-center gap-2 pe-2 pb-1 empty:hidden"
+          >
+            <FactoryResume key={state.pausedAt} environmentId={environmentId} runId={runId} />
+          </ComposerBanner.Body>
+        ) : null}
+        {question !== null ? (
+          <FactoryQuestion
+            key={question.name}
+            threadRef={threadRef}
+            question={question}
+            textShown={open === "question"}
+            onToggleText={() => setOpen(open === "question" ? null : "question")}
+          />
+        ) : runId !== null && lastAnswer !== null ? (
+          <FactoryAnsweredElsewhere
+            environmentId={environmentId}
+            runId={runId}
+            lastAnswer={lastAnswer}
+          />
+        ) : null}
         {expanded && runId !== null ? (
-          <ComposerBanner.Scroll>
+          <ComposerBanner.Scroll className={cn(question !== null && "max-h-[min(24rem,30dvh)]")}>
             <RunDetails
               environmentId={environmentId}
               runId={runId}
@@ -202,28 +231,6 @@ export function FactoryRunCard({
         ) : null}
       </ComposerBanner.Root>
     </section>
-  );
-}
-
-/** The open question. Its answer is given on the Workflows screen. */
-function RunQuestion({
-  environmentId,
-  question,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly question: FactoryRunQuestion;
-}) {
-  return (
-    <ComposerBanner.Body className="pb-1">
-      <Button
-        size="xs"
-        variant="outline"
-        render={<Link to="/workflows" search={{ env: environmentId, run: question.runId }} />}
-      >
-        <T>Answer in Workflows</T>
-        <ArrowUpRightIcon />
-      </Button>
-    </ComposerBanner.Body>
   );
 }
 
@@ -333,6 +340,11 @@ function RunDetails({
           <T>Open in Workflows</T>
           <ArrowUpRightIcon />
         </Button>
+        {state.endedAt === null ? (
+          <span ref={keepFocusInCard} className="contents">
+            <FactoryCancel environmentId={environmentId} runId={runId} />
+          </span>
+        ) : null}
       </div>
     </ComposerBanner.Body>
   );

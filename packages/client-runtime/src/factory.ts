@@ -13,7 +13,9 @@ import {
   readFactoryStepName,
 } from "@t3tools/contracts/factory";
 import type { FactoryRole } from "@t3tools/contracts/factorySettings";
+import type { OrchestrationV2ConversationMessage } from "@t3tools/contracts/orchestrationV2";
 import type { WorkflowQuestion, WorkflowRun, WorkflowRunDetail } from "@t3tools/contracts/workflow";
+import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { M } from "gt-i18n";
@@ -22,6 +24,7 @@ import { mSource, msg, select } from "gt-i18n";
 import type { EnvironmentThreadShell } from "./state/models.ts";
 import {
   readWorkflowQuestion,
+  workflowAnswer,
   type WorkflowQuestionChoice,
   workflowReferenceThreadId,
   type WorkflowRunTone,
@@ -96,6 +99,14 @@ export type FactoryRunQuestion = {
     }
 );
 
+/** What a question was answered with, by this client or any other. */
+export interface FactoryRunAnswer {
+  readonly name: string;
+  readonly choice: string;
+  /** Null when no client session gave it. */
+  readonly sessionId: string | null;
+}
+
 export interface FactoryRoleThread {
   readonly role: FactoryRole;
   /** The home thread for the planner. */
@@ -133,6 +144,10 @@ export interface FactoryRunState {
   readonly waitingRole: (FactoryRoleThread & { readonly for: "permission" | "answer" }) | null;
   /** Null in `approval` and `decision` too, for the moment between an answer and the next step. */
   readonly question: FactoryRunQuestion | null;
+  /** To the newest question that has one. */
+  readonly lastAnswer: FactoryRunAnswer | null;
+  /** Changes each time the run pauses. Null while it is not paused. */
+  readonly pausedAt: string | null;
   /** Paused, and resuming runs the failed step again. */
   readonly resumable: boolean;
   /** When a paused run is resumed by itself. */
@@ -250,6 +265,17 @@ function readReviews(steps: FactoryRunSteps): ReadonlyArray<FactoryRunReview> {
       },
     ];
   });
+}
+
+function readLastAnswer(steps: FactoryRunSteps): FactoryRunAnswer | null {
+  for (const { name, result } of [...steps].reverse()) {
+    const stage = readFactoryStepName(name)?.stage;
+    const answer = stage === "approve" || stage === "escalate" ? workflowAnswer(result) : null;
+    if (answer !== null) {
+      return { name, choice: answer.choice, sessionId: answer.answeredBySession };
+    }
+  }
+  return null;
 }
 
 interface StageView {
@@ -501,6 +527,8 @@ const NO_RUN = {
   reviews: [],
   waitingRole: null,
   question: null,
+  lastAnswer: null,
+  pausedAt: null,
   resumable: false,
   resumesAt: null,
   result: null,
@@ -568,6 +596,7 @@ export function factoryRunState(
     endedAt: run.endedAt,
     implementerThreadId: implementer == null ? null : ThreadId.make(implementer),
     reviews: readReviews(steps),
+    lastAnswer: readLastAnswer(steps),
   };
   const view = (stage: FactoryRunStage, more: Partial<FactoryRunState> = {}): FactoryRunState => ({
     ...base,
@@ -618,6 +647,7 @@ export function factoryRunState(
           resolve,
         ),
         resumable: true,
+        pausedAt: run.updatedAt,
         resumesAt: run.resumesAt,
       });
     }
@@ -631,6 +661,12 @@ export function factoryRunState(
           ? view("approval", { question, reason: resolve(msg("The plan is in the chat.")) })
           : view("decision", { question, reason: decisionReason(question.data, resolve) });
       }
+      if (at.stage === "approval" || at.stage === "decision") {
+        return view(at.stage, {
+          label: resolve(msg({ context: "state of a Factory run" })`Continuing`),
+          tone: "working",
+        });
+      }
       const atWork = factoryRoleAtWork(run, steps);
       if (atWork === null || (signal !== "permission" && signal !== "answer")) {
         return view(at.stage);
@@ -642,4 +678,43 @@ export function factoryRunState(
       });
     }
   }
+}
+
+// The question holds a long plan cut short, so its message is told by how it begins.
+const PLAN_START_CHARS = 1_000;
+
+/** Where the plan of an approval question is in its home thread, and whether anything follows it. */
+export function factoryPlanInChat(
+  question: { readonly askedAt: string; readonly data: Pick<FactoryApprovalData, "body"> },
+  messages: ReadonlyArray<
+    Pick<
+      OrchestrationV2ConversationMessage,
+      "id" | "role" | "text" | "runId" | "createdAt" | "notification"
+    >
+  >,
+): {
+  /** Null when the message is not loaded. */
+  readonly messageId: MessageId | null;
+  readonly hasNewer: boolean;
+} {
+  const askedAt = Date.parse(question.askedAt);
+  const start = question.data.body.slice(0, PLAN_START_CHARS);
+  const plan = messages.findLast(
+    ({ role, text, createdAt }) =>
+      role === "assistant" &&
+      DateTime.toEpochMillis(createdAt) <= askedAt &&
+      text.trim().slice(0, PLAN_START_CHARS) === start,
+  );
+  const since = plan === undefined ? askedAt : DateTime.toEpochMillis(plan.createdAt);
+  return {
+    messageId: plan?.id ?? null,
+    hasNewer: messages.some(
+      (message) =>
+        message.role !== "system" &&
+        message.notification === undefined &&
+        message.text.trim() !== "" &&
+        DateTime.toEpochMillis(message.createdAt) > since &&
+        (message.role === "user" || message.runId !== plan?.runId),
+    ),
+  };
 }

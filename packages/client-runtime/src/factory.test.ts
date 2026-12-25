@@ -1,9 +1,11 @@
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { FACTORY_QUESTION_KIND, isFactoryHomeThreadId } from "@t3tools/contracts/factory";
 import type { WorkflowQuestion, WorkflowRun, WorkflowStep } from "@t3tools/contracts/workflow";
+import * as DateTime from "effect/DateTime";
 import { expect, it } from "vite-plus/test";
 
 import {
+  factoryPlanInChat,
   factoryRoleAtWork,
   factoryRunState,
   factoryStartAttempt,
@@ -154,7 +156,7 @@ it.each<[string, Recorded, object]>([
   [
     "was just answered",
     { steps: [step("plan/1"), step("approve/1", "running")] },
-    { stage: "approval", question: null },
+    { stage: "approval", question: null, label: "Continuing", tone: "working" },
   ],
   [
     "builds",
@@ -345,4 +347,58 @@ it("finds the run about a home thread and the thread of the role at work", () =>
     role: "implementer",
     threadId: "impl",
   });
+});
+
+type ChatMessage = Parameters<typeof factoryPlanInChat>[1][number];
+const chatMessage = (
+  id: string,
+  role: ChatMessage["role"],
+  text: string,
+  minute: number,
+  runId = `turn-${id}`,
+): ChatMessage => ({
+  id: MessageId.make(id),
+  role,
+  text,
+  runId: RunId.make(runId),
+  createdAt: DateTime.makeUnsafe(Date.parse(run.startedAt) + minute * 60_000),
+});
+const task = chatMessage("task", "user", "Add a search box", 0, "turn-plan");
+const plan = chatMessage("plan", "assistant", "The plan\n", 5, "turn-plan");
+const longPlan = `# Plan\n${"A step. ".repeat(500)}`;
+
+it.each<[string, string, ReadonlyArray<ChatMessage>, object]>([
+  ["ends the chat", "The plan", [task, plan], { messageId: "plan", hasNewer: false }],
+  [
+    "was cut short in the question",
+    `${longPlan.slice(0, 2_000)}...`,
+    [task, { ...plan, text: longPlan }],
+    { messageId: "plan", hasNewer: false },
+  ],
+  [
+    "is followed by a chat with the planner",
+    "The plan",
+    [task, plan, chatMessage("more", "user", "Also a filter", 30)],
+    { messageId: "plan", hasNewer: true },
+  ],
+  [
+    "came while a message was in the queue",
+    "The plan",
+    [task, plan, chatMessage("queued", "user", "Also a filter", 6)],
+    { messageId: "plan", hasNewer: true },
+  ],
+  [
+    "is repeated by the planner later",
+    "The plan",
+    [task, plan, chatMessage("again", "assistant", "The plan", 30)],
+    { messageId: "plan", hasNewer: true },
+  ],
+  [
+    "is empty, after an earlier one",
+    "The planner replied without a plan.",
+    [task, plan, chatMessage("changes", "user", "Smaller", 10)],
+    { messageId: null, hasNewer: false },
+  ],
+])("finds the plan of an approval in the chat when it %s", (_, body, messages, expected) => {
+  expect(factoryPlanInChat({ askedAt: run.updatedAt, data: { body } }, messages)).toEqual(expected);
 });
